@@ -1,0 +1,457 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Windows.Forms;
+
+namespace Yuyan;
+
+internal readonly struct Result
+{
+    internal readonly bool Eaten;
+    internal readonly string Text;
+    internal Result(bool eat, string text = "") { Eaten = eat; Text = text; }
+}
+
+internal sealed class Engine
+{
+    private readonly Rime rime;
+    private readonly Options settings;
+    private readonly Predictor predictor;
+    private readonly Dictionary<string, string> memory = new();
+    internal const int PageSize = 5;
+    internal const int MaxCode = 64;
+    internal string Raw { get; private set; } = "";
+    internal string Preedit { get; private set; } = "";
+    internal string Context { get; private set; } = "";
+    internal int Cursor { get; private set; }
+    internal int Page { get; private set; }
+    internal int Highlight { get; private set; }
+    internal List<Choice> Choices { get; private set; } = new();
+    internal string Hint { get; private set; } = "";
+    internal string Source { get; private set; } = "";
+    internal bool HasMore { get; private set; }
+    internal bool Composing => Raw.Length != 0;
+    internal bool CanSuggest => settings.Model && !Private && Context.Length >= 2;
+    internal bool Private { get; private set; }
+    internal bool Partial { get; private set; }
+    internal bool Ascii { get; private set; }
+    internal event Action Refresh;
+    private bool leftQuote = true, leftSingle = true;
+    private Prediction prediction;
+    private readonly Lexicon lexicon = Lexicon.Instance;
+    private bool isTool, special;
+    internal bool Calculator => !settings.Double && Raw.StartsWith("v", StringComparison.Ordinal);
+    internal string Display(string text) => settings.Traditional ? Lexicon.Traditional(text) : text;
+    private int version;
+    private int syllables;
+    private static readonly Result Taken = new(true);
+    private static readonly Result Passed = new(false);
+
+    internal Engine(Rime rime, Options options, Predictor predictor)
+    {
+        this.rime = rime;
+        settings = options;
+        this.predictor = predictor;
+        rime.Use(settings.Schema);
+    }
+
+    internal void Reload()
+    {
+        ClearMemory();
+        rime.Use(settings.Schema);
+    }
+
+    internal void SetPrivate(bool value)
+    {
+        Private = value;
+        ClearMemory();
+    }
+
+    internal void ClearMemory() { memory.Clear(); Reset(); }
+    internal void DismissHint() => Hint = "";
+    internal void Reset()
+    {
+        ClearCode();
+        ForgetContext();
+        leftQuote = leftSingle = true;
+    }
+
+    internal void ForgetContext()
+    {
+        version++;
+        Context = "";
+        prediction = null;
+        Hint = "";
+        predictor?.Reset();
+    }
+
+    internal void ClearCode()
+    {
+        Raw = Preedit = Hint = Source = "";
+        Choices = new List<Choice>();
+        Page = Cursor = Highlight = syllables = 0;
+        HasMore = Partial = isTool = special = false;
+        rime.Clear();
+    }
+
+    private string Shortcut()
+    {
+        if (!Private && settings.Phrases.TryGetValue(Raw, out var phrase)) return phrase;
+        return Raw switch {
+            "orq" => DateTime.Now.ToString("yyyy年M月d日", CultureInfo.InvariantCulture),
+            "osj" => DateTime.Now.ToString("HH:mm", CultureInfo.InvariantCulture),
+            "oxq" => DateTime.Now.ToString("dddd", CultureInfo.GetCultureInfo("zh-CN")),
+            _ => ""
+        };
+    }
+
+    private void Build(int page = 0)
+    {
+        Hint = Source = "";
+        Highlight = 0;
+        Preedit = rime.Preedit();
+        if (Preedit.Length == 0) Preedit = Raw;
+        string[] parts = Preedit.Split(new[] { ' ', '\'' }, StringSplitOptions.RemoveEmptyEntries);
+        syllables = parts.Length;
+        int limit = Math.Max(CanSuggest || settings.Sentence && syllables>=3 ? 24 : 8,
+                             (page + 1) * PageSize + 1);
+        bool components = !settings.Double && Raw.StartsWith("u",StringComparison.Ordinal);
+        isTool = components || Calculator;
+        if (isTool)
+        {
+            Preedit = Raw;
+            Source = components ? "拆字" : "换算";
+            var values = components ? lexicon.Components(Raw.Substring(1)) : Tools.Convert(Raw.Substring(1));
+            Choices = values.Select(s=>new Choice(s,-1)).ToList();
+        }
+        else Choices = rime.List(limit);
+        if (!Partial && !isTool)
+        {
+            string quick = Shortcut();
+            if (quick.Length != 0)
+            {
+                Choices.RemoveAll(c => c.Text == quick);
+                Choices.Insert(0, new Choice(quick, -1));
+                Source = "短语";
+            }
+            else
+            {
+                int index = 0;
+                if (!Private && settings.Pins.TryGetValue(PinCode,out var pinned))
+                {
+                    index=Choices.FindIndex(x=>x.Text==pinned);
+                    if(index<0){Choices.Insert(0,new Choice(pinned,-1));index=0;}
+                    Source="置顶";
+                }
+                else if (!Private && settings.Remember && memory.TryGetValue(Raw, out var picked))
+                {
+                    index = Choices.FindIndex(x => x.Text == picked);
+                    if (index >= 0) Source = "常用";
+                }
+                if (Source == "" && settings.ContextRank && CanSuggest)
+                {
+                    index = prediction?.Winner(Choices, syllables) ?? 0;
+                    if (index==0) index = lexicon.Join(Context,Choices,syllables);
+                    if (index > 0) Source = "语境";
+                }
+                if (index > 0)
+                {
+                    var best = Choices[index];
+                    Choices.RemoveAt(index);
+                    Choices.Insert(0, best);
+                }
+            }
+            var extras = new List<string>();
+            if (settings.English && Raw.Length>=2) extras.AddRange(lexicon.English(Raw).Take(2));
+            if (settings.Emoji) extras.AddRange(lexicon.Symbols(Raw));
+            int insert = Math.Min(Choices.Count, 2);
+            foreach (string extra in extras.Distinct())
+                if (!Choices.Any(c=>c.Text==extra))
+                    Choices.Insert(Math.Min(insert++,Choices.Count),new Choice(extra,-1));
+        }
+        Page = Math.Min(page, Math.Max(0, (Choices.Count - 1) / PageSize));
+        HasMore = Choices.Count > (Page + 1) * PageSize;
+    }
+
+    internal void SetCode(string value)
+    {
+        Raw = value;
+        Cursor = value.Length;
+        Rebuild();
+    }
+
+    private void Rebuild()
+    {
+        Partial = false;
+        special = !settings.Double && (Raw.StartsWith("u",StringComparison.Ordinal) || Calculator);
+        if (special) rime.Clear(); else rime.Set(Raw);
+        if (!Composing) ClearCode(); else Build();
+    }
+
+    // Results arriving in the middle of a page may offer Tab, never reorder a
+    // number the user is about to press.
+    internal void Apply(Prediction p)
+    {
+        if (!CanSuggest || p.Prefix != Context) return;
+        prediction = p;
+        if (!Composing && settings.Completion && p.Tail.Length > 0 && p.Score(p.Tail) >= .12 &&
+            p.Milliseconds < 3500) Hint = p.Tail;
+        else if (Composing && settings.ContextRank && !Partial && Page == 0 && Source.Length == 0)
+        {
+            int index = p.Winner(Choices, syllables);
+            if (index > 0) Hint = Choices[index].Text;
+        }
+        Refresh?.Invoke();
+    }
+
+    // Triggered by an idle timer, never from the keystroke transaction.
+    // A second session looks up the last syllables without disturbing a
+    // partial selection on the user's main Rime session.
+    internal void Refine()
+    {
+        if (predictor==null || !settings.Model || Private || !Composing || Partial || isTool ||
+            Page!=0 || Highlight!=0 || Cursor!=Raw.Length || Choices.Count==0 ||
+            Source=="常用" || Source=="置顶" || Source=="短语" || Choices[0].Text.Length!=syllables) return;
+        string baseline=Choices[0].Text, code=Raw;
+        if (!baseline.All(Prediction.Han)) return;
+        int epoch=version;
+        string prefix=Context, head="";
+        var options=Choices;
+        int length=syllables;
+        bool HasOptions() => options.Count(c=>c.Index>=0 && c.Text.Length==length && c.Text.All(Prediction.Han))>=2;
+        if (!(settings.ContextRank && CanSuggest && HasOptions()))
+        {
+            if (!settings.Sentence || syllables<3) return;
+            var parts=Preedit.Split(new[] {' ', '\''},StringSplitOptions.RemoveEmptyEntries);
+            // Keep the original syllable boundaries. The model may choose a
+            // homophone, but cannot add, remove or change a syllable.
+            for(length=Math.Min(2,syllables-2);length>0;length--)
+            {
+                head=baseline.Substring(0,baseline.Length-length);
+                prefix=Prediction.Append(Context,head);
+                string suffix=string.Join("'",parts.Skip(parts.Length-length));
+                options=rime.Suffix(suffix,24).Where(c=>c.Text.Length==length).ToList();
+                int current=options.FindIndex(c=>c.Text==baseline.Substring(head.Length));
+                if (current<0 || !HasOptions()) continue;
+                var keep=options[current]; options.RemoveAt(current); options.Insert(0,keep);
+                break;
+            }
+            if (length<=0 || prefix.Length<2) return;
+        }
+        var words=options.Where(c=>c.Index>=0 && c.Text.Length==length && c.Text.All(Prediction.Han))
+            .Select(c=>c.Text).Take(18).ToArray();
+        if(words.Length<2)return;
+        predictor.Request(prefix,1,p=>{
+            if(epoch!=version || code!=Raw || !Composing || Partial || Page!=0 || Highlight!=0 ||
+                Choices.Count==0 || Choices[0].Text!=baseline || Private)return;
+            int index=p.Winner(options,length);
+            if(index>0 && p.Score(options[index].Text)>=.035)
+            {
+                string alternative=head+options[index].Text;
+                if(alternative!=baseline && alternative.Length==baseline.Length) Hint=alternative;
+                Refresh?.Invoke();
+            }
+        },words);
+    }
+
+    private Result Finish(string value)
+    {
+        ClearCode();
+        string prior = Context;
+        ForgetContext();
+        if (settings.Model && !Private && (settings.ContextRank || settings.Completion))
+        {
+            Context = Prediction.Append(prior, value);
+            if (CanSuggest)
+            {
+                int epoch = version;
+                predictor?.Request(Context, 60, p => { if (epoch == version) Apply(p); });
+            }
+        }
+        return new Result(true, Display(value));
+    }
+
+    internal void Example(string prefix, string code)
+    {
+        Reset();
+        if (prefix.Length > 0) Finish(prefix);
+        SetCode(code);
+    }
+
+    private Result Choose(int position, string punctuation = "")
+    {
+        int i = Page * PageSize + position;
+        if (i < 0 || i >= Choices.Count) return Taken;
+        var item = Choices[i];
+        string value = item.Index < 0 ? item.Text : rime.Select(item.Index);
+        if (value.Length == 0)
+        {
+            Partial = true;
+            Build();
+            if (punctuation.Length == 0) return Taken;
+            // When punctuation follows a selected word, also convert the rest.
+            if (Choices.Count > 0) value = rime.Select(Choices[0].Index);
+            if (value.Length == 0) return Taken;
+        }
+        if (!Private && settings.Remember && !Partial && item.Index >= 0 &&
+            i > 0 && Raw.Length >= 2 && Raw.Length <= 24 && value.Length <= 8)
+        {
+            if (memory.Count >= 128) memory.Clear();
+            memory[Raw] = value;
+        }
+        return Finish(value + punctuation);
+    }
+
+    private string PinCode=>settings.Scheme+"/"+Raw;
+    internal bool TogglePin(int position)
+    {
+        int i=Page*PageSize+position;
+        if(Private || Partial || isTool || !Composing || Raw.Length>24 || Shortcut().Length!=0 ||
+            position<0 || position>=PageSize || i>=Choices.Count)return false;
+        var c=Choices[i];
+        if(settings.Pins.TryGetValue(PinCode,out var prior) && c.Text==prior)
+            settings.Pins.Remove(PinCode);
+        else
+        {
+            if(c.Index<0 || c.Text.Length!=syllables || !c.Text.All(Prediction.Han) ||
+                (prior==null && settings.Pins.Count>=500))return false;
+            settings.Pins[PinCode]=c.Text;
+        }
+        memory.Remove(Raw);
+        Build();
+        return true;
+    }
+    internal Result Click(int position) => position == -1 ? Tab() :
+        (position >= 0 && position < PageSize ? Choose(position) : Passed);
+
+    private Result Tab()
+    {
+        if (Hint.Length == 0) { Reset(); return Passed; }
+        if (Composing)
+        {
+            int idx = Choices.FindIndex(c => c.Text == Hint);
+            if (idx >= 0) return Choose(idx - Page * PageSize);
+        }
+        return Finish(Hint);
+    }
+
+    private string Punctuation(Keys key, bool shift)
+    {
+        if (!settings.ChinesePunctuation) return "";
+        switch (key)
+        {
+            case Keys.Oemcomma: return shift ? "《" : "，";
+            case Keys.OemPeriod: return shift ? "》" : "。";
+            case Keys.OemQuestion: return shift ? "？" : "、";
+            case Keys.OemSemicolon: return shift ? "：" : "；";
+            case Keys.OemOpenBrackets: return shift ? "「" : "【";
+            case Keys.OemCloseBrackets: return shift ? "」" : "】";
+            case Keys.OemQuotes:
+                if (shift) { leftQuote = !leftQuote; return leftQuote ? "”" : "“"; }
+                leftSingle = !leftSingle; return leftSingle ? "’" : "‘";
+            case Keys.D1 when shift: return "！";
+            case Keys.D9 when shift: return "（";
+            case Keys.D0 when shift: return "）";
+            case Keys.D6 when shift: return "……";
+            case Keys.OemMinus when shift: return "——";
+            default: return "";
+        }
+    }
+
+    internal Result Handle(Keys key, bool shift = false)
+    {
+        if (key == Keys.ShiftKey)
+        {
+            string text = Raw;
+            Reset();
+            Ascii = !Ascii;
+            return new Result(true, text);
+        }
+        if (Ascii) return Passed;
+        if (key == Keys.Tab && !shift) return Tab();
+        if (key == Keys.Escape)
+        {
+            bool consumed = Composing || Hint.Length > 0;
+            Reset();
+            return new Result(consumed);
+        }
+        if (Calculator)
+        {
+            char ch=key switch {
+                Keys.Oemplus => '+', Keys.Add => '+', Keys.OemMinus or Keys.Subtract => '-',
+                Keys.OemPeriod or Keys.Decimal => '.', Keys.OemQuestion or Keys.Divide => '/',
+                Keys.Multiply => '*', Keys.D8 when shift => '*', Keys.D9 when shift => '(',
+                Keys.D0 when shift => ')', Keys.D5 when shift => '%',
+                >= Keys.D0 and <= Keys.D9 => (char)('0'+key-Keys.D0),
+                >= Keys.NumPad0 and <= Keys.NumPad9 => (char)('0'+key-Keys.NumPad0),
+                _ => '\0'
+            };
+            if (ch!='\0')
+            {
+                if (Raw.Length<MaxCode) { Raw = Raw.Insert(Cursor++,ch.ToString()); Rebuild(); }
+                return Taken;
+            }
+        }
+        if (!shift && ((key >= Keys.A && key <= Keys.Z) || (key == Keys.OemQuotes && Composing)
+            || (key==Keys.OemSemicolon && Composing && settings.Double)))
+        {
+            if (Raw.Length >= MaxCode) return Taken;
+            char ch = key == Keys.OemQuotes ? '\'' : key==Keys.OemSemicolon ? ';' : (char)('a' + (int)key - (int)Keys.A);
+            if (ch == '\'' && (Cursor <= 0 || Raw[Cursor - 1] == '\'')) return Taken;
+            Raw = Raw.Insert(Cursor++, ch.ToString());
+            if (Partial && Cursor == Raw.Length && rime.Key(ch))
+            {
+                string commit = rime.TakeCommit();
+                if (commit.Length > 0) return Finish(commit);
+                Build();
+            }
+            else Rebuild();
+            return Taken;
+        }
+        if (Composing && !shift)
+        {
+            int current = Page * PageSize + Highlight;
+            if (key >= Keys.D1 && key <= Keys.D5) return Choose((int)key - (int)Keys.D1);
+            if (key >= Keys.NumPad1 && key <= Keys.NumPad5) return Choose((int)key - (int)Keys.NumPad1);
+            switch (key)
+            {
+                case Keys.Space: return Choices.Count == 0 ? Finish(Raw) : Choose(Highlight);
+                case Keys.Return: return Finish(Raw);
+                case Keys.Back:
+                    if (Partial) { Rebuild(); return Taken; }
+                    if (Cursor > 0) { Raw = Raw.Remove(--Cursor, 1); Rebuild(); }
+                    return Taken;
+                case Keys.Delete:
+                    if (Cursor < Raw.Length) { Raw = Raw.Remove(Cursor, 1); Rebuild(); }
+                    return Taken;
+                case Keys.Left: Cursor = Math.Max(0, Cursor - 1); return Taken;
+                case Keys.Right: Cursor = Math.Min(Raw.Length, Cursor + 1); return Taken;
+                case Keys.Home: Cursor = 0; return Taken;
+                case Keys.End: Cursor = Raw.Length; return Taken;
+                case Keys.PageDown: case Keys.Oemplus:
+                    if (HasMore) Build(Page + 1);
+                    return Taken;
+                case Keys.PageUp: case Keys.OemMinus:
+                    if (Page > 0) Build(Page - 1);
+                    return Taken;
+                case Keys.Up:
+                    if (Highlight > 0) Highlight--;
+                    else if (Page > 0) { Build(Page - 1); Highlight = PageSize - 1; }
+                    return Taken;
+                case Keys.Down:
+                    if (Highlight == PageSize - 1 && HasMore) Build(Page + 1);
+                    else if (current + 1 < Choices.Count) Highlight++;
+                    return Taken;
+            }
+        }
+        string punct = Punctuation(key, shift);
+        if (punct.Length > 0)
+        {
+            if (Composing && Choices.Count > 0) return Choose(Highlight, punct);
+            return Finish(Raw + punct);
+        }
+        Reset();
+        return Passed;
+    }
+}

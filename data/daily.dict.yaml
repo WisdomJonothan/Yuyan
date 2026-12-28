@@ -1,0 +1,85 @@
+# Rime dictionary
+# encoding: utf-8
+---
+name: daily
+version: "1.0"
+sort: by_weight
+...
+收到了	shou dao le	300000
+收到啦	shou dao la	180000
+没收到	mei shou dao	160000
+等你消息	deng ni xiao xi	130000
+我看看	wo kan kan	230000
+先这样	xian zhe yang	130000
+辛苦啦	xin ku la	115000
+我在路上	wo zai lu shang	131000
+到家了吗	dao jia le ma	141000
+到了说一声	dao le shuo yi sheng	100000
+我到楼下了	wo dao lou xia le	100000
+下楼了	xia lou le	81000
+马上到	ma shang dao	176000
+等一下	deng yi xia	246000
+晚点见	wan dian jian	141000
+一会见	yi hui jian	126000
+一会儿见	yi hui er jian	125000
+有空吗	you kong ma	115000
+什么时候有空	shen me shi hou you kong	98000
+我有点事	wo you dian shi	108000
+我来处理	wo lai chu li	108000
+帮我看一下	bang wo kan yi xia	110000
+麻烦你了	ma fan ni le	110000
+不着急	bu zhao ji	138000
+不好意思啊	bu hao yi si a	117000
+没关系的	mei guan xi de	98000
+有问题随时联系	you wen ti sui shi lian xi	68000
+我到了	wo dao le	127000
+我在开会	wo zai kai hui	129000
+开完会	kai wan hui	97000
+稍后回复	shao hou hui fu	116000
+发给你了	fa gei ni le	95000
+发我一下	fa wo yi xia	99000
+行程安排	xing cheng an pai	82000
+会议纪要	hui yi ji yao	89000
+同步一下	tong bu yi xia	92000
+看一下	kan yi xia	256000
+下班了吗	xia ban le ma	120000
+在干嘛	zai gan ma	220000
+好嘞	hao lei	150000
+好的好的	hao de hao de	115000
+没事儿	mei shi er	156000
+笑死我了	xiao si wo le	196000
+太好笑了	tai hao xiao le	123000
+哈哈哈哈	ha ha ha ha	151000
+有点意思	you dian yi si	109000
+稍等一下	shao deng yi xia	148000
+帮个忙	bang ge mang	111000
+看情况	kan qing kuang	138000
+先吃饭	xian chi fan	123000
+我也是	wo ye shi	240000
+别担心	bie dan xin	176000
+记得带伞	ji de dai san	95000
+明天几点	ming tian ji dian	92000
+周末见	zhou mo jian	71800
+明天再说	ming tian zai shuo	115000
+好的谢谢	hao de xie xie	130000
+没问题的	mei wen ti de	128000
+麻烦了	ma fan le	154000
+谢谢啦	xie xie la	104000
+今天辛苦了	jin tian xin ku le	102000
+注意安全	zhu yi an quan	129000
+吃点东西	chi dian dong xi	80000
+我也是这么想的	wo ye shi zhe me xiang de	91000
+稍等片刻	shao deng pian ke	91200
+请查收	qing cha shou	92000
+再确认一下	zai que ren yi xia	81800
+请稍等	qing shao deng	134000
+下次一定	xia ci yi ding	83000
+一起去吗	yi qi qu ma	81000
+路上小心	lu shang xiao xin	82000
+发个定位	fa ge ding wei	116000
+外卖到了	wai mai dao le	77000
+快递到了	kuai di dao le	81000
+你到哪了	ni dao na le	92000
+回头聊	hui tou liao	77000
+晚点再聊	wan dian zai liao	85000
+早点休息	zao dian xiu xi	89000

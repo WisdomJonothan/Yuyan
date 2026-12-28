@@ -1,0 +1,27 @@
+# Rime dictionary
+# coding: utf-8
+---
+name: yuyan
+version: "1.0"
+sort: by_weight
+import_tables:
+  - cn_dicts/8105
+  - cn_dicts/41448
+  - daily
+  - cn_dicts/base
+  - cn_dicts/ext
+...
+语燕	yu yan	300
+端侧模型	duan ce mo xing	100
+大语言模型	da yu yan mo xing	800
+上下文窗口	shang xia wen chuang kou	200
+量化推理	liang hua tui li	200
+模型推理	mo xing tui li	200
+显存占用	xian cun zhan yong	150
+多模态	duo mo tai	600
+端到端	duan dao duan	600
+仓库地址	cang ku di zhi	150
+拉取请求	la qu qing qiu	120
+回归测试	hui gui ce shi	200
+开源项目	kai yuan xiang mu	300
+合并分支	he bing fen zhi	200

@@ -1,0 +1,38 @@
+# 语燕拼音 · iPhone 开发版
+
+提供 iOS 15 及以上的引导应用、系统键盘扩展和离线词库。开发环境为 Windows，已在 Windows 测试 C++17 解码器并校验工程引用和资源。UIKit 部分还未在 Xcode 编译或在 iPhone 上实测。当前提供源码包，尚无签名 IPA 或 TestFlight 版本。
+
+## 打开工程
+
+- 下载 [iOS 源码包](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.0/Yuyan-0.1.0-iOS-Source.zip) 后解压，在 Mac 的 Xcode 中打开 `Yuyan-iOS/Yuyan.xcodeproj`。词库已随包提供，无需安装 Ollama、CocoaPods 或 Python。
+- 从 [Git 仓库](https://github.com/WisdomJonothan/Yuyan) 构建时，在仓库根目录用 Python 3.10 以上执行 `python3 scripts/ios.py`，再打开 `mobile/ios/Yuyan.xcodeproj`。首次生成会获取校验过的词典。修改数据后可加 `--rebuild` 重新编译词库，加 `--zip` 制作源码包。
+
+## 编译、签名和试打
+
+1. 选择 Yuyan 方案及一台 iPhone 模拟器。真机开发时，在项目 Build Settings 中把 `YUYAN_IDENTIFIER` 改为自己的唯一标识，在两个目标的 Signing & Capabilities 选择同一开发团队。键盘的标识会自动附加 `.keyboard`。
+2. 按 Run 安装应用。进入「设置 → 通用 → 键盘 → 键盘 → 添加新键盘」，选择语燕拼音。
+3. 回到引导页点试打框，长按地球键选择语燕。模拟器需显示软件键盘。26 键输入 `nihao`，九键输入 `64426`，空格选「你好」。
+4. 点击上方的九键或 26 键切换布局。九键可点拼音限定首音节。按 ⌄ 展开候选，长按删除可连续退格。左右滑动空格移光标。点击「中」切换英文，双击上档键锁定大写。
+5. 在键盘设置里切换隐私模式、联想和高度。词库读入失败时仍可输入英文和数字。系统会在安全输入框或禁用第三方键盘的应用中切回系统键盘。[Apple 键盘扩展说明](https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/CustomKeyboard.html)
+
+从工程所在目录运行模拟器编译检查用以下命令。
+
+```sh
+xcodebuild -project Yuyan.xcodeproj -scheme Yuyan -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+```
+
+## 数据与测试
+
+键盘无需「允许完全访问」。键盘独立存储布局、高度、联想和隐私开关。候选偏好仅在扩展进程内保留，隐私模式会清除偏好并停用上屏后联想。键盘只使用自己上屏的近期汉字进行联想，无需读取宿主文档或剪贴板。手机使用预计算的稀疏 Qwen 联想表，不在设备上加载 0.6B 模型。
+
+解码器使用映射的 YYM3 拼音词库、词频表和本地联想表。测试从完整仓库根目录运行。
+
+```sh
+python3 scripts/ios.py
+c++ -O2 -std=c++17 mobile/tests/IOSDecoder.cpp -o out/ios-decoder
+out/ios-decoder mobile/ios/Resources tests/typing.tsv tests/holdout.tsv
+```
+
+真机验证应覆盖竖屏、横屏、应用切换、低内存恢复、第三方键盘禁用场景、连续删除和联想开关。可通过系统的键盘列表移除语燕或卸载引导应用。
+
+来源、许可和致谢见应用内「开源许可与致谢」、源码包的 `Resources/NOTICE.txt` 和 `Resources/LICENSE.txt`。[Apple 开发与签名指南](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices)

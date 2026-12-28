@@ -1,0 +1,44 @@
+schema:
+  schema_id: yuyan
+  name: 语燕拼音
+  version: "1.0"
+
+engine:
+  processors: [speller, selector, navigator, express_editor]
+  segmentors: [abc_segmentor, fallback_segmentor]
+  translators: [script_translator]
+  filters: [uniquifier]
+
+speller:
+  alphabet: abcdefghijklmnopqrstuvwxyz
+  delimiter: " '"
+  algebra:
+    - erase/^(m|n|ng|hm)$/
+    - abbrev/^([a-z]).+$/$1/
+    - abbrev/^([zcs]h).+$/$1/
+    - derive/^([nl])ve$/$1ue/
+    - derive/^([jqxy])u/$1v/
+    - derive/^([zcs])h(.+)$/h$1$2/
+    - derive/^([zcs])h([aeiu])$/$1$2h/
+    - derive/^(.+)([aeio])ng$/$1n$2g/
+    - derive/^(.+)([aeio])ng$/$1$2gn/
+    - derive/^([jqx])ie$/$1ei/
+    - derive/^([typsdghklzcbnm])ao$/$1oa/
+    - derive/^([qtpdjlxbnm])iao$/$1ioa/
+    - derive/^([gkh])ua$/$1au/
+    - derive/^([jqxy])uan$/$1aun/
+    - derive/^([jqxl])iu$/$1ui/
+    - derive/^([zcs]h|[rdtgk])ui$/$1iu/
+
+translator:
+  dictionary: yuyan
+  enable_user_dict: false
+  enable_sentence: true
+  enable_completion: true
+  enable_word_completion: true
+  spelling_hints: 0
+  preedit_format:
+    - xform/([jqxy])v/$1u/
+    - xform/([nl])ue/$1ve/
+menu:
+  page_size: 5

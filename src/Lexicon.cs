@@ -1,0 +1,91 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace Yuyan;
+
+internal sealed class Lexicon
+{
+    internal static readonly Lexicon Instance = new();
+    private static string FileName(string name) => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data", name);
+    private readonly ulong[] pairs;
+    private readonly int[] frequency;
+    private readonly Dictionary<string, string[]> english = new(StringComparer.Ordinal);
+    private readonly Lazy<string[]> components = new(() => File.ReadAllLines(FileName("components.tsv")));
+    private readonly Dictionary<string,string[]> symbols = new();
+    internal Lexicon()
+    {
+        var bytes=File.ReadAllBytes(FileName("joins.bin"));
+        int count=bytes.Length/12;
+        pairs=new ulong[count];frequency=new int[count];
+        Buffer.BlockCopy(bytes,0,pairs,0,count*8);
+        Buffer.BlockCopy(bytes,count*8,frequency,0,count*4);
+        foreach (var line in File.ReadLines(FileName("english.tsv")))
+        {
+            var cols=line.Split('\t');
+            if (cols.Length>1) english[cols[0]]=cols.Skip(1).ToArray();
+        }
+        foreach (var line in File.ReadLines(FileName("symbols.tsv")))
+        {
+            var cols=line.Split('\t');
+            if (cols.Length>1 && !line.StartsWith("#")) symbols[cols[0]]=cols.Skip(1).ToArray();
+        }
+    }
+
+    internal IEnumerable<string> English(string key) => english.TryGetValue(key,out var list) ? list : Array.Empty<string>();
+    internal IEnumerable<string> Symbols(string key) => symbols.TryGetValue(key,out var list) ? list : Array.Empty<string>();
+    internal IEnumerable<string> Components(string key)
+    {
+        if (key.Length==0) return Array.Empty<string>();
+        string[] lines=components.Value;
+        int position=Array.BinarySearch(lines,key+"\t",StringComparer.Ordinal);
+        if (position<0)position=~position;
+        if(position<lines.Length && lines[position].StartsWith(key+"\t",StringComparison.Ordinal))
+            return lines[position].Split('\t').Skip(1);
+        return Array.Empty<string>();
+    }
+
+    private int Count(string value)
+    {
+        ulong packed=0;
+        foreach (char c in value) packed=(packed<<16) | c;
+        int index=Array.BinarySearch(pairs,packed);
+        return index<0 ? 0 : frequency[index];
+    }
+
+    internal int Join(string prefix,IReadOnlyList<Choice> choices,int syllables)
+    {
+        if(prefix.Length<2 || syllables<1 || syllables>2 || choices.Count<2 ||
+            choices[0].Text.Length!=syllables || choices[0].Index<0) return 0;
+        for(int n=Math.Min(prefix.Length,4-syllables);n>0;n--)
+        {
+            string start=prefix.Substring(prefix.Length-n);
+            int pick=0;
+            double original=Count(start+choices[0].Text);
+            double threshold=Math.Max(original*5, n==1 && syllables==1 ? 80000 : 9000);
+            for(int i=1;i<choices.Count && i<24;i++)
+            {
+                var c=choices[i];
+                if(c.Index<0||c.Text.Length!=syllables)continue;
+                double score=Count(start+c.Text)/(1+i*.06);
+                if(score>threshold){ threshold=score; pick=i; }
+            }
+            if(pick>0 || original>10000) return pick;
+        }
+        return 0;
+    }
+
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode)]
+    private static extern int LCMapStringEx(string locale,uint flags,string src,int length,StringBuilder dest,
+        int size,IntPtr version,IntPtr reserved,IntPtr sort);
+    internal static string Traditional(string src)
+    {
+        if (string.IsNullOrEmpty(src)) return src;
+        var buf=new StringBuilder(src.Length*2+2);
+        int n=LCMapStringEx("zh-CN",0x04000000,src,src.Length,buf,buf.Capacity,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero);
+        return n>0 ? buf.ToString() : src;
+    }
+}

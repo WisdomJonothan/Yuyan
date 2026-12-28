@@ -1,0 +1,277 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Reflection;
+using System.Threading;
+using System.Windows.Forms;
+using Timer = System.Windows.Forms.Timer;
+
+[assembly: AssemblyTitle("语燕拼音")]
+[assembly: AssemblyProduct("Yuyan")]
+[assembly: AssemblyCompany("Yuyan contributors")]
+[assembly: AssemblyVersion("0.1.0.0")]
+[assembly: AssemblyFileVersion("0.1.0.0")]
+
+namespace Yuyan;
+
+internal static class Program
+{
+    internal const string Version = "0.1.0";
+    internal const string AppId = @"Local\Yuyan.1";
+    [STAThread]
+    internal static int Main(string[] args)
+    {
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        string mode=args.Length==0 ? "" : args[0];
+        using var wake = new EventWaitHandle(false, EventResetMode.AutoReset,AppId+".Open");
+        using var quit = new EventWaitHandle(false, EventResetMode.AutoReset,AppId+".Quit");
+        using var mutex = new Mutex(true,AppId+".Lock",out bool first);
+        if(mode=="--exit") { if(!first)quit.Set();return 0; }
+        if(!first) { if(mode!="--tray")wake.Set();return 0; }
+        try
+        {
+            using var app=new Host(mode=="--tray",wake,quit);
+            Application.Run(app);
+            return 0;
+        }
+        catch(Exception e)
+        {
+            if(mode!="--tray") MessageBox.Show("无法启动语燕。\n"+e.Message,"语燕拼音",MessageBoxButtons.OK,MessageBoxIcon.Error);
+            return 1;
+        }
+        finally { mutex.ReleaseMutex(); }
+    }
+}
+
+internal sealed class Host : ApplicationContext
+{
+    private readonly Rime rime;
+    private readonly Options settings;
+    private readonly Predictor predictor;
+    private readonly Engine engine;
+    private readonly Dashboard panel;
+    private readonly Presenter popup;
+    private readonly Channel channel;
+    private readonly Timer idle = new() { Interval = 220 };
+    private readonly Timer refine = new() { Interval = 145 };
+    private readonly Stopwatch elapsed = Stopwatch.StartNew();
+    private readonly NotifyIcon tray;
+    private readonly RegisteredWaitHandle wakeHandle, quitHandle;
+    private Request active;
+    private bool preview, closing, paintPending, toast;
+    private int? pick;
+    private long pickUntil;
+    private ToolStripMenuItem privacy;
+    private Rectangle lastCaret;
+
+    internal Host(bool background, WaitHandle wake, WaitHandle quit)
+    {
+        settings=Options.Load();
+        rime=new Rime(Path.Combine(Options.Home,"rime"));
+        predictor=new Predictor();
+        engine=new Engine(rime,settings,predictor);
+        panel=new Dashboard(settings,engine,predictor);
+        _=panel.Handle;
+        popup=new Presenter(panel);
+        // Load the dictionary outside the application's first key event.
+        engine.SetCode("nihao"); engine.Reset();
+        tray=MakeTray();
+        panel.ExitRequested+=ConfirmExit;
+        panel.RefreshPopup+=()=>{ preview=true; AfterInput(false); };
+        panel.ResetInput+=()=>{ if(preview) Reset(); };
+        panel.KeyStroke+=(k,shift)=>{
+            if(!preview) { Reset(); preview=true; }
+            Result result=engine.Handle(k,shift);
+            panel.LastEaten=result.Eaten;
+            panel.Commit(result.Text);
+            AfterInput(k==Keys.ShiftKey);
+        };
+        panel.SaveOptions+=Save;
+        panel.Privacy+=ChangePrivacy;
+        panel.ShowSetup+=()=>{
+            using var form=new ModelWindow();
+            form.ShowDialog(panel);
+            if (form.Succeeded) { settings.Model=true; Save(); }
+            predictor.Retry();
+            panel.UpdateState();
+        };
+        predictor.Changed+=panel.UpdateState;
+        engine.Refresh+=QueuePaint;
+        popup.Chosen+=OnChoice;
+        idle.Tick+=(_,_)=>{
+            if (toast && elapsed.ElapsedMilliseconds>870) { toast=false; popup.Hide(); }
+            if (!preview && active.Pid!=0 && (!active.IsFront || !active.ValidWindow())) { Reset(); return; }
+            if (elapsed.ElapsedMilliseconds>4500 && !engine.Composing && popup.Visible)
+            {
+                engine.DismissHint();
+                popup.Hide();
+            }
+            if (elapsed.ElapsedMilliseconds>30000 && (engine.Context.Length!=0 || engine.Composing)) Reset();
+        };
+        refine.Tick+=(_,_)=>{refine.Stop();engine.Refine();};
+        idle.Start();
+        channel=new Channel(panel, Receive);
+        wakeHandle=ThreadPool.RegisterWaitForSingleObject(wake,(_,_)=>Dispatch(panel.Reveal),null,-1,false);
+        quitHandle=ThreadPool.RegisterWaitForSingleObject(quit,(_,_)=>Dispatch(ExitThread),null,-1,false);
+        if(!background) panel.Reveal();
+    }
+
+    private void Dispatch(Action fn)
+    {
+        if (closing) return;
+        try { panel.BeginInvoke(fn); } catch(InvalidOperationException) { }
+    }
+
+    private NotifyIcon MakeTray()
+    {
+        var menu=new ContextMenuStrip{ShowImageMargin=false,Font=new Font("Microsoft YaHei UI",10)};
+        menu.Items.Add("语燕拼音 · 试打",null,(_,_)=>{panel.Go(0);panel.Reveal();});
+        menu.Items.Add("输入设置",null,(_,_)=>{panel.Go(1);panel.Reveal();});
+        menu.Items.Add("快捷短语",null,(_,_)=>{panel.Go(2);panel.Reveal();});
+        menu.Items.Add(new ToolStripSeparator());
+        privacy=new ToolStripMenuItem("隐私模式");
+        privacy.Click+=(_,_)=>{ChangePrivacy(!engine.Private);if(panel.Visible)panel.Go(1);};
+        menu.Items.Add(privacy);
+        menu.Items.Add("清除选词记忆",null,(_,_)=>{Reset();engine.ClearMemory();});
+        menu.Items.Add("清空置顶词",null,(_,_)=>{
+            if(settings.Pins.Count>0 && MessageBox.Show("清空全部手动置顶词？快捷短语会保留。","语燕",
+                MessageBoxButtons.OKCancel,MessageBoxIcon.Question)==DialogResult.OK)
+            {settings.Pins.Clear();Save();}
+        });
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("退出语燕",null,(_,_)=>ConfirmExit());
+        var icon=new NotifyIcon {
+            Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath),
+            Text="语燕拼音 · 双击打开", ContextMenuStrip=menu,Visible=true
+        };
+        icon.DoubleClick+=(_,_)=>panel.Reveal();
+        return icon;
+    }
+
+    private void ConfirmExit()
+    {
+        if(MessageBox.Show("退出后语燕将暂停输入。可从开始菜单重新打开。确认退出？","语燕",
+            MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes) ExitThread();
+    }
+
+    private void Save()
+    {
+        Reset();
+        engine.Reload();
+        Persist();
+    }
+    private void Persist()
+    {
+        try { settings.Save(); }
+        catch(Exception e) when(e is IOException || e is UnauthorizedAccessException)
+        { MessageBox.Show(panel,"本次设置已生效，但保存失败。请检查本地磁盘空间和权限。","语燕"); }
+    }
+    private void ChangePrivacy(bool value)
+    {
+        Reset();engine.SetPrivate(value);privacy.Checked=value;
+        tray.Text=value ? "语燕拼音 · 隐私模式" : "语燕拼音 · 双击打开";
+        panel.UpdateState();
+    }
+    private void Reset()
+    {
+        refine.Stop();
+        preview=false; pick=null; toast=false; active=default;
+        engine.Reset();
+        popup.Hide();
+    }
+    private Result Pick(int index) => index switch {
+        -2 => engine.Handle(Keys.PageUp),
+        -3 => engine.Handle(Keys.PageDown),
+        _ => engine.Click(index)
+    };
+    private void OnChoice(int index)
+    {
+        if(index>=100)
+        {
+            if((preview&&panel.Testing || active.IsFront && active.ValidWindow()) && engine.TogglePin(index-100))
+            { Persist();QueuePaint(); }
+            return;
+        }
+        if(preview && panel.Testing)
+        {
+            var result=Pick(index);
+            panel.Commit(result.Text);
+            AfterInput(false);
+        }
+        else if (active.IsFront && active.ValidWindow())
+        {
+            pick=index;pickUntil=elapsed.ElapsedMilliseconds+500;
+            active.NotifyPick();
+        }
+        else Reset();
+    }
+
+    private byte[] Receive(Request req)
+    {
+        byte[] Pass() => Channel.Reply(new Result(false),engine);
+        if(closing) return Pass();
+        if(req.Operation==2)
+        {
+            if (active.Same(req)) Reset();
+            return Pass();
+        }
+        if (!req.IsFront) { if(active.Same(req))Reset(); return Pass(); }
+        if (!active.Same(req))
+        {
+            if (req.Operation!=1) return Pass();
+            Reset();
+        }
+        if(req.Operation==3 && (!pick.HasValue || elapsed.ElapsedMilliseconds>pickUntil))return Pass();
+        if(req.Operation==5 && (!engine.Composing || engine.Partial || engine.Ascii))return Pass();
+        active=req;
+        if (Math.Abs((long)req.X)<100000 && Math.Abs((long)req.Top)<100000 &&
+            Math.Abs((long)req.Bottom - req.Top)<10000)
+            lastCaret=new Rectangle(req.X,req.Top,1,Math.Max(1,req.Bottom-req.Top));
+        if(req.Operation==4) { QueuePaint(); return Pass(); }
+        Result result = req.Operation==3 ? Pick(pick.Value) : engine.Handle(req.Key,req.Shift);
+        pick=null;
+        AfterInput(req.Key==Keys.ShiftKey);
+        return Channel.Reply(result,engine);
+    }
+
+    private void AfterInput(bool shift)
+    {
+        elapsed.Restart();toast=shift;refine.Stop();
+        if(engine.Composing && settings.Model && !engine.Private) refine.Start();
+        if(panel.Visible)panel.UpdateState();
+        QueuePaint();
+    }
+
+    private void QueuePaint()
+    {
+        if(paintPending || closing)return;
+        paintPending=true;
+        Dispatch(()=>{
+            paintPending=false;
+            if (closing)return;
+            if (preview && panel.Testing) lastCaret=panel.Caret();
+            else if (!active.IsFront) {popup.Hide();return;}
+            popup.Present(new Frame(engine,settings,lastCaret,toast ? (engine.Ascii ? "英" : "中") : ""));
+        });
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if(disposing && !closing)
+        {
+            closing=true;
+            wakeHandle.Unregister(null);quitHandle.Unregister(null);
+            idle.Stop();refine.Stop();
+            channel.Dispose();
+            tray.Visible=false;
+            tray.ContextMenuStrip.Dispose();tray.Icon.Dispose();tray.Dispose();
+            popup.Dispose();
+            panel.AllowClose=true;panel.Dispose();
+            idle.Dispose();refine.Dispose();
+            predictor.Dispose();rime.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+}

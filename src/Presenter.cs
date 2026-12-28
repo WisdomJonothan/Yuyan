@@ -1,0 +1,105 @@
+using System;
+using System.Drawing;
+using System.Linq;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace Yuyan;
+
+// A frame contains only display strings. The drawing thread never touches
+// the decoder, its mutable candidate list or Ollama.
+internal sealed class Frame
+{
+    internal readonly bool Dark, Large, Composing, HasMore;
+    internal readonly int Highlight, Page;
+    internal readonly string Title, Tag, Hint, Toast;
+    internal readonly string[] Items;
+    internal readonly Rectangle Caret;
+    internal Frame(Engine engine, Options options, Rectangle caret, string toast = "")
+    {
+        Caret=caret; Toast=toast; Dark=options.Dark; Large=options.Large;
+        Composing=engine.Composing; Highlight=engine.Highlight;
+        HasMore=engine.HasMore; Page=engine.Page;
+        Title=engine.Cursor==engine.Raw.Length ? engine.Preedit : engine.Raw.Insert(engine.Cursor,"│");
+        if (engine.Choices.Count==0 && engine.Source=="拆字") Title+="   部件或笔画";
+        if (engine.Choices.Count==0 && engine.Source=="换算") Title+="   数字或算式";
+        Tag=engine.Private ? "隐私" : engine.Source;
+        Hint=toast=="" ? engine.Display(engine.Hint) : "";
+        Items=engine.Choices.Skip(Page*Engine.PageSize).Take(Engine.PageSize)
+            .Select(c=>engine.Display(c.Text)).ToArray();
+    }
+}
+
+// DWM resize, font fallback, and painting may take a display frame or
+// longer. A busy graphics queue must never delay a TSF edit transaction.
+internal sealed class Presenter : IDisposable
+{
+    private readonly Control owner;
+    private readonly Thread thread;
+    private readonly ManualResetEventSlim ready = new();
+    private readonly object gate = new();
+    private CandidateWindow window;
+    private Frame latest, rendered;
+    private bool queued, closed;
+    private Exception startup;
+    internal event Action<int> Chosen;
+    internal bool Visible { get { lock(gate)return latest!=null; } }
+
+    internal Presenter(Control owner)
+    {
+        this.owner=owner;
+        thread=new Thread(Run) { IsBackground=true, Name="Yuyan candidates" };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start(); ready.Wait();
+        if(startup!=null) throw new InvalidOperationException("无法创建候选窗口", startup);
+    }
+    private void Run()
+    {
+        try
+        {
+            window=new CandidateWindow();
+            _=window.Handle;
+            window.Chosen+=i=>{
+                var frame=rendered;
+                try {
+                    owner.BeginInvoke((Action)(()=>{
+                        lock(gate) { if(closed||frame==null||frame!=latest)return; }
+                        Chosen?.Invoke(i);
+                    }));
+                } catch(InvalidOperationException) { }
+            };
+        }
+        catch(Exception e){startup=e;return;}
+        finally { ready.Set(); }
+        try { Application.Run(); } finally { window.Dispose(); }
+    }
+    internal void Present(Frame frame)
+    {
+        if(frame!=null && !frame.Composing && frame.Hint.Length==0 && frame.Toast.Length==0)frame=null;
+        lock(gate) {
+            if(closed || (frame==null && latest==null))return;
+            latest=frame;
+            if(queued)return;
+            queued=true;
+        }
+        window.BeginInvoke((Action)Draw);
+    }
+    private void Draw()
+    {
+        lock(gate) {
+            if(closed)return;
+            rendered=latest;
+            queued=false;
+        }
+        if(rendered==null)window.Hide();
+        else window.Present(rendered);
+    }
+    internal void Hide()=>Present(null);
+    public void Dispose()
+    {
+        lock(gate){closed=true;latest=null;}
+        if(thread.IsAlive)window.BeginInvoke((Action)Application.ExitThread);
+        thread.Join(1200);
+        ready.Dispose();
+    }
+}

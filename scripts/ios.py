@@ -1,0 +1,103 @@
+"""Stage YYM3 assets for Xcode and optionally make a source kit. Python 3.10+."""
+import argparse
+import json
+from pathlib import Path
+import plistlib
+import re
+import shutil
+import struct
+from xml.etree import ElementTree
+from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
+
+ROOT=Path(__file__).resolve().parents[1]
+IOS=ROOT/"mobile/ios"
+RES=IOS/"Resources"
+ASSETS={
+    "pinyin.yym":"out/mobile/pinyin.yym",
+    "syllables.txt":"out/mobile/syllables.txt",
+    "follow.tsv":"out/mobile/follow.tsv",
+    "joins.bin":"out/data/joins.bin",
+    "symbols.tsv":"data/symbols.tsv",
+    "qwen-context.tsv":"data/qwen-context.tsv",
+    "LICENSE.txt":"LICENSE",
+    "NOTICE.txt":"NOTICE.md",
+}
+PROJECT=[
+    "App.m","App-Info.plist","Keyboard.mm","Keyboard-Info.plist","Decoder.hpp","PrivacyInfo.xcprivacy",
+    "Assets.xcassets/Contents.json","Assets.xcassets/AppIcon.appiconset/Contents.json",
+    "Assets.xcassets/AppIcon.appiconset/Icon.png","Assets.xcassets/Swallow.imageset/Contents.json",
+    "Assets.xcassets/Swallow.imageset/Icon.png","Yuyan.xcodeproj/project.pbxproj",
+    "Yuyan.xcodeproj/xcshareddata/xcschemes/Yuyan.xcscheme",
+]
+
+def prepare(rebuild):
+    if rebuild or any(not (ROOT/p).exists() for p in ASSETS.values() if p.startswith("out/")):
+        import data
+        import mobile
+        data.CACHE.mkdir(exist_ok=True,parents=True)
+        data.DATA.mkdir(exist_ok=True,parents=True)
+        for url in data.FILES:
+            if any(key in url for key in ["/cn_dicts/","/en_dicts/","radical_pinyin","stroke.dict"]):
+                data.fetch(url)
+        data.extra_tables()
+        mobile.build()
+    RES.mkdir(parents=True,exist_ok=True)
+    for name,source in ASSETS.items():
+        src=ROOT/source
+        if not src.is_file() or not src.stat().st_size or src.is_symlink():
+            raise ValueError("Missing or invalid input: "+str(src))
+        shutil.copyfile(src,RES/name)
+
+def verify():
+    for name in PROJECT:
+        path=IOS/name
+        if not path.is_file() or path.is_symlink():
+            raise ValueError("Missing project file: "+name)
+        if path.suffix in {".plist",".xcprivacy"}:
+            plistlib.loads(path.read_bytes())
+        elif path.suffix==".json":
+            json.loads(path.read_bytes())
+        elif path.suffix==".xcscheme":
+            ElementTree.parse(path)
+    ext=plistlib.loads((IOS/"Keyboard-Info.plist").read_bytes())["NSExtension"]
+    if ext["NSExtensionPointIdentifier"]!="com.apple.keyboard-service" or ext["NSExtensionAttributes"]["RequestsOpenAccess"]:
+        raise ValueError("Unexpected keyboard configuration")
+    text=(IOS/"Yuyan.xcodeproj/project.pbxproj").read_text(encoding="utf8")
+    ids=re.findall(r"^\s*([0-9A-F]{24}) = \{ isa =",text,re.M)
+    if len(ids)!=len(set(ids)) or set(ids)!=set(re.findall(r"[0-9A-F]{24}",text)):
+        raise ValueError("Inconsistent Xcode object references")
+    if any(f'path = "Resources/{name}";' not in text for name in ASSETS):
+        raise ValueError("Missing Xcode resource reference")
+    with (RES/"pinyin.yym").open("rb") as f:
+        magic,count,pool,items=struct.unpack("<4sIII",f.read(16))
+        if magic!=b"YYM3" or not items or not 16+4*count<=pool<(RES/"pinyin.yym").stat().st_size:
+            raise ValueError("Invalid mobile lexicon")
+    if (RES/"joins.bin").stat().st_size%12:
+        raise ValueError("Invalid joins table")
+    print(f"Verified {items:,} lexical entries, {len(ids)} Xcode objects and {len(ASSETS)} assets")
+
+def package():
+    files={name:IOS/name for name in PROJECT}
+    files.update({"Resources/"+name:RES/name for name in ASSETS})
+    files["README.md"]=ROOT/"docs/ios.md"
+    dest=ROOT/"artifacts/Yuyan-0.1.0-iOS-Source.zip"
+    dest.parent.mkdir(exist_ok=True)
+    with ZipFile(dest,"w") as z:
+        for name,path in files.items():
+            info=ZipInfo("Yuyan-iOS/"+name,(2026,1,1,0,0,0))
+            info.compress_type=ZIP_DEFLATED
+            z.writestr(info,path.read_bytes())
+    with ZipFile(dest) as z:
+        if z.testzip() or len(z.namelist())!=len(files):
+            raise ValueError("Invalid iOS source archive")
+    print(dest.name,dest.stat().st_size,"bytes")
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--rebuild",action="store_true",help="Regenerate the shared mobile dictionary")
+    parser.add_argument("--zip",action="store_true",help="Make a ready-to-open Xcode source archive")
+    args=parser.parse_args()
+    prepare(args.rebuild)
+    verify()
+    if args.zip:
+        package()

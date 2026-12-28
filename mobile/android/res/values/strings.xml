@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">语燕拼音</string>
+    <string name="simplified">简体中文 · 拼音</string>
+    <style name="YuyanTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#007268</item>
+        <item name="android:windowBackground">#F4F8F7</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:navigationBarColor">#F4F8F7</item>
+        <item name="android:statusBarColor">#F4F8F7</item>
+    </style>
+</resources>

@@ -1,0 +1,290 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using System.Collections.Generic;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace Yuyan;
+
+internal static class Checks
+{
+    private static void Check(bool value, string what)
+    {
+        if (!value) throw new InvalidOperationException(what);
+    }
+
+    private static IEnumerable<string[]> Cases(string name) =>
+        File.ReadLines(Path.Combine(name=="tatoeba"?"out":"tests", name + ".tsv")).Where(s => !s.StartsWith("#") && s.Length != 0)
+            .Select(s => s.Split('\t'));
+
+    private static double Percentile(List<double> times, double fraction) =>
+        times.OrderBy(n => n).ElementAt(Math.Max(0, (int)Math.Ceiling(times.Count * fraction) - 1));
+
+    private static Keys Key(char c) => c == '\'' ? Keys.OemQuotes : Keys.A + (c - 'a');
+
+    internal static void Unit(Engine engine, Options options)
+    {
+        void Type(string raw)
+        {
+            engine.Reset();
+            foreach (char c in raw) Check(engine.Handle(Key(c)).Eaten, "letter");
+            Check(engine.Raw == raw, "raw");
+        }
+        Type("nihao");
+        Check(engine.Handle(Keys.Space).Text == "你好", "space");
+        Type("shi");
+        string pin=engine.Choices[1].Text;
+        Check(engine.TogglePin(1) && engine.Choices[0].Text==pin && engine.Source=="置顶","pin");
+        engine.SetPrivate(true); Type("shi");
+        Check(engine.Source!="置顶" && !engine.TogglePin(0),"private pin");
+        engine.SetPrivate(false);Type("shi");
+        Check(engine.Choices[0].Text==pin && engine.TogglePin(0) && options.Pins.Count==0,"unpin");
+        Type("shurufa");
+        Check(engine.Handle(Keys.D2).Text == "" && engine.Partial, "partial");
+        int fa = engine.Choices.FindIndex(c => c.Text == "法");
+        Check(fa >= 0 && fa < Engine.PageSize && engine.Click(fa).Text == "输入法", "remaining syllable");
+        Type("xi'an");
+        Check(engine.Handle(Keys.Space).Text == "西安", "delimiter");
+        Type("mingtian");
+        Check(engine.Handle(Keys.Oemcomma).Text == "明天，", "punctuation");
+        Type("github");
+        Check(engine.Handle(Keys.Enter).Text == "github", "literal");
+        Type("nihxo");
+        engine.Handle(Keys.Left); engine.Handle(Keys.Back); engine.Handle(Keys.A);
+        Check(engine.Raw == "nihao" && engine.Handle(Keys.Space).Text == "你好", "edit");
+        Type("nh");
+        engine.Handle(Keys.PageDown);
+        Check(engine.Page == 1, "page down");
+        engine.Handle(Keys.PageUp);
+        Check(engine.Page == 0, "page up");
+        Check(engine.Handle(Keys.Escape).Eaten && !engine.Composing, "escape");
+        Check(!engine.Handle(Keys.Tab).Eaten && !engine.Handle(Keys.Space).Eaten, "pass through");
+        engine.Handle(Keys.ShiftKey);
+        Check(!engine.Handle(Keys.A).Eaten, "English");
+        engine.Handle(Keys.ShiftKey);
+        Type("huifu");
+        engine.Handle(Keys.Down);
+        Check(engine.Handle(Keys.Space).Text == "恢复", "choice");
+        Type("huifu");
+        Check(engine.Choices[0].Text == "恢复" && engine.Source == "常用", "memory");
+        engine.ClearMemory();
+        Type("huifu"); Check(engine.Choices[0].Text == "回复", "clear");
+        options.Phrases["mycode"] = "Hi，我稍后回复。";
+        Type("mycode");
+        Check(engine.Handle(Keys.Space).Text == "Hi，我稍后回复。", "shortcut");
+        options.Phrases.Clear();
+        Type("orq");
+        Check(engine.Handle(Keys.Space).Text.Contains("年"), "date");
+        Check(Prediction.Append("你", "好，abc123456") == "", "non-Han boundary");
+        Check(Prediction.Append("上句", "。新的句子") == "新的句子", "sentence boundary");
+        Check(Prediction.Append("", new string('字', 80)).Length == 40, "length");
+        Check(Prediction.CleanTail("", "你好<script>") == "你好", "tail");
+        Check(Prediction.CleanTail("", "123456") == "", "discard non-Han");
+        Check(!Options.ValidCode("xy\n") && !Options.ValidValue("一\r\n二"), "bad phrase");
+        engine.SetPrivate(true);
+        Type("shenti");
+        engine.Handle(Keys.Space);
+        Check(engine.Context == "", "private");
+        engine.SetPrivate(false);
+        Type("shenti");
+        engine.Handle(Keys.Space);
+        string prefix = engine.Context;
+        var p = new Prediction(prefix, "恢复正常", new() { ["恢复"] = .91 }, 1);
+        engine.Apply(p);
+        Check(engine.Hint == "恢复正常", "prediction");
+        engine.SetCode("huifu");
+        Check(engine.Choices[0].Text == "恢复" && engine.Source == "语境", "promote");
+        Check(engine.Handle(Keys.Space).Text == "恢复", "promote correct Rime id");
+        engine.Apply(p);
+        Check(engine.Hint.Length == 0, "stale response");
+        Type("shenti"); engine.Handle(Keys.Space);
+        engine.SetCode("huifu");
+        engine.Apply(p);
+        Check(engine.Choices[0].Text == "回复" && engine.Hint == "恢复", "stable order");
+        Check(engine.Handle(Keys.Tab).Text == "恢复", "Tab accept");
+        engine.Reset();
+        engine.Apply(p);
+        Check(engine.Hint.Length == 0, "reset");
+        engine.ClearMemory();
+        Check(Tools.Convert("12+8*3")[0]=="36","arithmetic");
+        Check(Tools.Convert("(1.2+2)*3")[0]=="9.6","expression");
+        Check(Tools.Convert("1/0").Count==0,"division by zero");
+        Check(Tools.Convert("u7389")[0]=="玉" && Tools.Convert("u0001").Count==0,"unicode");
+        Check(Tools.Convert("20261228")[0]=="2026年12月28日","date mode");
+        Check(Tools.Convert("123.45").Contains("壹佰贰拾叁元肆角伍分"),"financial");
+        Check(Tools.Convert("100000001").First()=="一亿零一","zeros");
+        Type("v");engine.Handle(Keys.D1);engine.Handle(Keys.D2);engine.Handle(Keys.Oemplus,true);
+        engine.Handle(Keys.D8);engine.Handle(Keys.D8,true);engine.Handle(Keys.D3);
+        Check(engine.Handle(Keys.Space).Text=="36","typed expression");
+        Type("uriyue");Check(engine.Handle(Keys.Space).Text=="明","components");
+        Type("ujinjinjin");Check(engine.Handle(Keys.Space).Text=="鑫","components 2");
+        Type("uhspn");Check(engine.Choices.Any(c=>c.Text=="木"),"strokes");
+        Type("github");Check(engine.Choices.Any(c=>c.Text.Equals("GitHub",StringComparison.OrdinalIgnoreCase)),"English");
+        Type("xiaolian");Check(engine.Choices.Any(c=>c.Text=="😊"),"emoji");
+        options.Traditional=true;
+        Type("shurufa");Check(engine.Handle(Keys.Space).Text=="輸入法","traditional");
+        options.Traditional=false;
+        for (int i=0;i<Options.Schemes.Length;i++)
+        {
+            options.Scheme=i;engine.Reload();
+            Type(i>=2?"ni":"nihao");
+            Check(engine.Choices.Count>0,"schema "+options.Schema);
+        }
+        options.Scheme=3;engine.Reload();
+        Type("nihc"); Check(engine.Handle(Keys.Space).Text=="你好","flypy");
+        options.Scheme=0;engine.Reload();
+        Console.WriteLine("Engine checks passed.");
+    }
+
+    private static void Fuzz(Engine engine)
+    {
+        var rnd = new Random(123);
+        Keys[] special = { Keys.Left, Keys.Right, Keys.Back, Keys.Delete, Keys.D1, Keys.D5, Keys.PageDown,
+            Keys.PageUp, Keys.Up, Keys.Down, Keys.OemQuotes, Keys.Space, Keys.Tab, Keys.Home, Keys.End,
+            Keys.Enter, Keys.Escape, Keys.Oemcomma, Keys.ShiftKey };
+        for (int i = 0; i < 5000; i++)
+        {
+            var key = rnd.Next(3) == 0 ? special[rnd.Next(special.Length)] : Keys.A + rnd.Next(26);
+            if (engine.Ascii) engine.Handle(Keys.ShiftKey);
+            var result = engine.Handle(key);
+            Check(engine.Cursor >= 0 && engine.Cursor <= engine.Raw.Length, "cursor bounds");
+            Check(result.Text.Length <= 256, "size");
+            Check(engine.Highlight >= 0 && engine.Highlight < Engine.PageSize, "highlight bounds");
+            Check(engine.Choices.Count == 0 || engine.Page * Engine.PageSize < engine.Choices.Count, "page");
+        }
+        engine.Reset();
+        Console.WriteLine("5,000 deterministic key events passed.");
+    }
+
+    private static void Basic(Engine engine,string set)
+    {
+        int n = 0, hit = 0, hit5 = 0;
+        var times = new List<double>();
+        foreach (var row in Cases(set))
+        {
+            engine.Reset();
+            foreach (char c in row[0])
+            {
+                long start = Stopwatch.GetTimestamp();
+                engine.Handle(Key(c));
+                times.Add((Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency);
+            }
+            n++;
+            bool best = engine.Choices.FirstOrDefault()?.Text == row[1];
+            if (best) hit++;
+            else Console.WriteLine($"miss {row[0]} -> {engine.Choices.FirstOrDefault()?.Text} (expected {row[1]})");
+            if (engine.Choices.Take(5).Any(c => c.Text == row[1])) hit5++;
+        }
+        Console.WriteLine($"Typing {set}: top1={hit}/{n} top5={hit5}/{n} keys={times.Count} engine_ms p50={Percentile(times,.5):F3} p95={Percentile(times,.95):F3} max={times.Max():F3}");
+    }
+
+    private static void ModelBench(Engine engine,string set)
+    {
+        using var model = new LocalModel();
+        var times = new List<double>();
+        var second = new List<double>();
+        int quick=0,corrected=0,broken=0;
+        int n = 0, hit = 0, rank = 0, improved = 0, regressed = 0, coverage = 0;
+        var warm = model.Predict("今天天气", CancellationToken.None).GetAwaiter().GetResult();
+        Console.WriteLine($"Warm-up {warm.Milliseconds} ms; {warm.Probabilities.Count} alternatives");
+        Console.WriteLine("context\tpinyin\ttarget\tbaseline\tquick\tchoice\tms\trefine_ms");
+        foreach (var row in Cases(set))
+        {
+            engine.Example("",row[1]);
+            string baseline = engine.Choices[0].Text;
+            var p = model.Predict(row[0], CancellationToken.None).GetAwaiter().GetResult();
+            engine.Example(row[0],""); engine.Apply(p);engine.SetCode(row[1]);
+            var a = engine.Choices;
+            int length=engine.Preedit.Split(new[]{' ', '\''}, StringSplitOptions.RemoveEmptyEntries).Length;
+            var words=a.Where(c=>c.Index>=0 && c.Text.Length==length && c.Text.All(Prediction.Han)).Select(c=>c.Text).Take(18).ToArray();
+            int best=0;
+            long refine=0;
+            if (words.Length>=2)
+            {
+                var q = model.Predict(row[0],CancellationToken.None,words).GetAwaiter().GetResult();
+                best=q.Winner(a,length);
+                if (best>0 && q.Score(a[best].Text)<.035)best=0;
+                refine=q.Milliseconds;second.Add(refine);
+            }
+            times.Add(p.Milliseconds);
+            n++;
+            if (baseline == row[2]) hit++;
+            if (a[0].Text == row[2]) quick++;
+            if (baseline != row[2] && a[0].Text == row[2]) corrected++;
+            if (baseline == row[2] && a[0].Text != row[2]) broken++;
+            if (a[best].Text == row[2]) rank++;
+            if (baseline != row[2] && a[best].Text == row[2]) improved++;
+            if (baseline == row[2] && a[best].Text != row[2]) regressed++;
+            if (a.Any(c => c.Text == row[2])) coverage++;
+            Console.WriteLine($"{row[0]}\t{row[1]}\t{row[2]}\t{baseline}\t{a[0].Text}\t{a[best].Text}\t{p.Milliseconds}\t{refine}");
+        }
+        Console.WriteLine($"Context {set}: rime={hit}/{n} quick={quick} (+{corrected} -{broken}) withTab={rank}/{n} fixes={improved} regressions={regressed} coverage={coverage} warm_ms p50={Percentile(times,.5)} p95={Percentile(times,.95)} refine_ms p50={Percentile(second,.5)} p95={Percentile(second,.95)}");
+    }
+
+    // Replay the actual asynchronous predictor. No waiting for a model on
+    // space. A separate snapshot measures what a brief pause would offer.
+    private static void Replay(Rime rime,Options options,int period)
+    {
+        using var control=new Control();
+        _=control.Handle;
+        using var predictor=new Predictor();
+        var engine=new Engine(rime,options,predictor);
+        void Pump(int ms) {
+            var clock=Stopwatch.StartNew();
+            do {
+                Application.DoEvents();
+                if(ms-clock.ElapsedMilliseconds>2)Thread.Sleep(1);
+            } while(clock.ElapsedMilliseconds<ms);
+        }
+        engine.Example("今天天气","");
+        for(int i=0;i<120&&predictor.State=="待命";i++)Pump(100);
+        if(!predictor.State.StartsWith("就绪"))throw new Exception("Model unavailable");
+        int n=0,hits=0,offered=0,arrival=0,bySpace=0;
+        bool ready=false;
+        predictor.Changed+=()=>{if(predictor.State.StartsWith("就绪"))ready=true;};
+        foreach(var row in Cases("homophones").Concat(Cases("context-extra"))){
+            engine.Example(row[0],""); ready=false;
+            foreach(char c in row[1]){
+                Pump(period);engine.Handle(Key(c));
+            }
+            if(ready)arrival++;
+            if(engine.Choices[0].Text==row[2])hits++;
+            Pump(period);
+            if(ready)bySpace++;
+            Pump(145-period);
+            engine.Refine();
+            Pump(205);
+            string pick=engine.Hint.Length>0?engine.Hint:engine.Choices[0].Text;
+            if(pick==row[2])offered++;
+            n++;
+        }
+        engine.Reset();
+        Console.WriteLine($"Replay interval_ms={period} n={n} returned_at_last_key={arrival} by_space={bySpace} top1={hits} withTab_after_350ms={offered}");
+    }
+
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        try
+        {
+            Console.OutputEncoding = new UTF8Encoding(false);
+            CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+            var options = new Options();
+            using var rime = new Rime(Path.Combine(Path.GetTempPath(), "YuyanChecks"));
+            var engine = new Engine(rime, options, null);
+            Unit(engine, options);
+            options.Remember = false;
+            Basic(engine,"typing");Basic(engine,"holdout");
+            if(args.Contains("--external"))Basic(engine,"tatoeba");
+            if (args.Contains("--fuzz")) Fuzz(engine);
+            if (args.Contains("--model")) {ModelBench(engine,"homophones");ModelBench(engine,"context-extra");}
+            if (args.Contains("--replay")) Replay(rime,options,60);
+            return 0;
+        }
+        catch (Exception e) { Console.Error.WriteLine(e); return 1; }
+    }
+}
