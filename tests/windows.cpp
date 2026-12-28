@@ -82,12 +82,21 @@ static int Run(int argc, wchar_t** argv) {
     HMODULE plugin=nullptr;
     HRESULT hr;
     if (isLocal) {
+        // A registered IME with the same DLL basename may already be loaded.
+        // Bind to the test executable's sibling, never to its installed copy.
+        wchar_t filename[MAX_PATH];
+        DWORD pathLen=GetModuleFileNameW(nullptr,filename,ARRAYSIZE(filename));
+        if(!pathLen||pathLen>=ARRAYSIZE(filename))return 4;
+        auto dir=std::wstring(filename);
+        dir.resize(dir.find_last_of(L"\\")+1);
 #ifdef _WIN64
-        plugin=LoadLibraryW(L"Yuyan.dll");
+        dir+=L"Yuyan.dll";
 #else
-        plugin=LoadLibraryW(L"Yuyan32.dll");
+        dir+=L"Yuyan32.dll";
 #endif
+        plugin=LoadLibraryW(dir.c_str());
         if(!plugin)return 4;
+        if(!GetModuleFileNameW(plugin,filename,ARRAYSIZE(filename))||_wcsicmp(filename,dir.c_str()))return 4;
         using GetClass=HRESULT(WINAPI*)(REFCLSID,REFIID,void**);
         auto get=reinterpret_cast<GetClass>(GetProcAddress(plugin,"DllGetClassObject"));
         if(!get || FAILED(get(kService,IID_IClassFactory,reinterpret_cast<void**>(factory.put()))))return 5;

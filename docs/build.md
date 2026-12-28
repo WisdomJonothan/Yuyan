@@ -99,7 +99,7 @@ try {
 
 ## 发布前核对
 
-在 Windows 和安卓正式包均已生成后，执行以下命令打包 iOS 源码、验证各端词库和版权声明、核对 Windows 安装程序的嵌入内容，并为四份文件生成完整校验清单。
+在 Windows 和安卓正式包均已生成后，执行以下命令打包 iOS 源码、验证各端词库和版权声明、核对 Windows 安装程序的嵌入内容，并为四份文件生成完整校验清单和单独的 Windows 校验清单。0.1.1 只更新 Windows，两个手机包的版本仍为 0.1.0。
 
 ```powershell
 $py = .\scripts\build.ps1 -Target Python

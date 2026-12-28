@@ -6,7 +6,7 @@
 
 离线拼音输入法，支持 Windows、安卓九键和 26 键，提供 iPhone 键盘扩展源码。
 
-[下载测试版](https://github.com/WisdomJonothan/Yuyan/releases/tag/v0.1.0) · [上手指南](docs/quickstart.md) · [性能实测](docs/benchmarks.md) · [隐私](docs/privacy.md) · [构建](docs/build.md)
+[下载测试版](https://github.com/WisdomJonothan/Yuyan/releases) · [上手指南](docs/quickstart.md) · [性能实测](docs/benchmarks.md) · [隐私](docs/privacy.md) · [构建](docs/build.md)
 
 </div>
 
@@ -16,16 +16,16 @@
 
 <p align="center"><img src="docs/candidate.png" alt="语境选词示例，恢复在首位" width="580"></p>
 
-## 下载 0.1.0 公开测试版
+## 下载公开测试版
 
 | 平台 | 下载 | 开始使用 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [安装程序 · 21.2 MB](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.0/Yuyan-0.1.0-Windows-x64-Setup.exe) | 需要简体中文语言和管理员授权。安装后按 Win + 空格选择语燕 |
-| Windows 免注册试打 | [便携包 · 21.2 MB](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.0/Yuyan-0.1.0-Windows-x64-Portable.zip) | 解压运行 Yuyan.exe。仅在试打页输入，不注册系统输入法 |
+| Windows 10 / 11 x64 | [0.1.1 安装程序 · 21.2 MB](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.1/Yuyan-0.1.1-Windows-x64-Setup.exe) | 需要简体中文语言和管理员授权。安装后按 Win + 空格选择语燕 |
+| Windows 免注册试打 | [0.1.1 便携包 · 21.2 MB](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.1/Yuyan-0.1.1-Windows-x64-Portable.zip) | 解压运行 Yuyan.exe。仅在试打页输入，不注册系统输入法 |
 | Android 8.0+ | [签名 APK · 34.2 MB](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.0/Yuyan-0.1.0-Android.apk) | 打开引导页，在系统设置启用后选为键盘。[安卓说明](docs/android.md) |
 | iOS 15+ 开发版 | [Xcode 源码与词库 · 15.7 MB](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.0/Yuyan-0.1.0-iOS-Source.zip) | 需在 Mac 上用 Xcode 构建、签名。尚无可直接安装的 IPA。[iPhone 说明](docs/ios.md) |
 
-请核对 [SHA-256 校验清单](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.0/SHA256SUMS.txt)。Windows 安装程序没有 Authenticode 签名，系统可能提示未知发布者。安卓通过独立应用签名分发。首次试用建议保留原输入法。
+请核对 [Windows 0.1.1 校验清单](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.1/SHA256SUMS-Windows.txt) 或 [手机 0.1.0 校验清单](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.0/SHA256SUMS.txt)。Windows 安装程序没有 Authenticode 签名，系统可能提示未知发布者。安卓通过独立应用签名分发。首次试用建议保留原输入法。更新 Windows 版后，已打开的应用可能需要重新启动才能载入新版输入组件。
 
 ## 手机键盘
 
@@ -51,7 +51,9 @@
 
 在 120 条项目自编的同音词题上，混合词库单独首选命中 58 条。每隔 60 ms 输入一个字母时，加入实时模型和词频排序，首选命中 96 条。停顿至 350 ms 且有建议就按 Tab 时命中 108 条。样本聚焦同音词，不能代表普通文章或主流产品的总体表现。
 
-另外抽取 250 条外部短句做完整句子转换，电脑首选命中 172 条，手机 26 键 162 条、九键 104 条。九键长句是当前主要短板。测试方法、范围和偏差见[实测报告](docs/benchmarks.md)。尚无充分证据证明在日常输入中全面领先主流产品。
+另外抽取 250 条外部短句做完整句子转换，电脑首选命中 172 条，手机 26 键 162 条、九键 104 条。九键长句是当前主要短板。
+
+在本机 60 句快速输入对照中，Windows 0.1.1 空格到提交的中位耗时为 17–18 毫秒，已安装的微信输入法为 120 毫秒。整句首选分别命中 52 和 57 句，微信输入法的按键分发长尾耗时也更低。测试方法、范围和偏差见[实测报告](docs/benchmarks.md)。结果不代表其他机型、软件版本或所有输入场景。
 
 语燕没有内置语音识别、手写、跨设备同步或云词库。Windows 系统提供的语音和剪贴板可另行调用。切勿用真实密码、私密消息作为测试或问题报告。
 

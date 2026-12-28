@@ -10,14 +10,14 @@ using Timer = System.Windows.Forms.Timer;
 [assembly: AssemblyTitle("语燕拼音")]
 [assembly: AssemblyProduct("Yuyan")]
 [assembly: AssemblyCompany("Yuyan contributors")]
-[assembly: AssemblyVersion("0.1.0.0")]
-[assembly: AssemblyFileVersion("0.1.0.0")]
+[assembly: AssemblyVersion("0.1.1.0")]
+[assembly: AssemblyFileVersion("0.1.1.0")]
 
 namespace Yuyan;
 
 internal static class Program
 {
-    internal const string Version = "0.1.0";
+    internal const string Version = "0.1.1";
     internal const string AppId = @"Local\Yuyan.1";
     [STAThread]
     internal static int Main(string[] args)
@@ -230,7 +230,8 @@ internal sealed class Host : ApplicationContext
             Math.Abs((long)req.Bottom - req.Top)<10000)
             lastCaret=new Rectangle(req.X,req.Top,1,Math.Max(1,req.Bottom-req.Top));
         if(req.Operation==4) { QueuePaint(); return Pass(); }
-        Result result = req.Operation==3 ? Pick(pick.Value) : engine.Handle(req.Key,req.Shift);
+        Result result = req.Operation==3 ? Pick(pick.Value) :
+            req.Operation==5 ? engine.Extend(req.Letters) : engine.Handle(req.Key,req.Shift);
         pick=null;
         AfterInput(req.Key==Keys.ShiftKey);
         return Channel.Reply(result,engine);

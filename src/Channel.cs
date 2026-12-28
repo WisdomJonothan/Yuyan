@@ -19,8 +19,10 @@ internal readonly struct Request
     internal readonly int X, Top, Bottom;
     internal readonly Keys Key;
     internal readonly bool Shift;
+    internal readonly string Letters;
     internal Request(byte[] data)
     {
+        Letters=null;
         Pid = BitConverter.ToUInt32(data, 4);
         Callback = BitConverter.ToUInt32(data, 8);
         Operation = BitConverter.ToUInt32(data, 12);
@@ -30,6 +32,11 @@ internal readonly struct Request
         Top = BitConverter.ToInt32(data, 28);
         Bottom = BitConverter.ToInt32(data, 32);
         Serial = BitConverter.ToUInt32(data, 36);
+    }
+    internal Request(Request last,string letters)
+    {
+        this=last;
+        Letters=letters;
     }
     internal IntPtr Window => new(unchecked((int)Callback));
     internal bool Same(Request other) => Pid == other.Pid && Callback == other.Callback;
@@ -133,6 +140,22 @@ internal sealed class Channel : IDisposable
                     catch(Exception) { reply=null; }
                     finally { ready.Set(); }
                 };
+                // Keep at most one pending run of plain letters. The same
+                // Control dispatches both callbacks in FIFO order. A commit
+                // cannot overtake a run, and the reader blocks on every
+                // non-letter until the decoder confirms it.
+                var letters=new StringBuilder(Engine.MaxCode);
+                Request last=default;
+                Action flush=()=>{
+                    Request batch;
+                    lock(letters){
+                        batch=new Request(last,letters.ToString());
+                        letters.Clear();
+                    }
+                    if(stop.IsCancellationRequested || !batch.ValidWindow())return;
+                    try { handle(batch); }
+                    catch(Exception) { Cancel(); }
+                };
                 while (!stop.IsCancellationRequested && pipe.IsConnected)
                 {
                     timeout.CancelAfter(3500);
@@ -142,14 +165,22 @@ internal sealed class Channel : IDisposable
                     if (pid != req.Pid || req.Operation < 1 || req.Operation > 5 ||
                         (req.Operation==5 && (req.Key<Keys.A || req.Key>Keys.Z || req.Shift)) ||
                         (int)req.Key < 0 || (int)req.Key > 255 || !req.ValidWindow()) break;
+                    if(req.Operation==5)
+                    {
+                        bool notify;
+                        lock(letters){
+                            notify=letters.Length==0;
+                            if(!notify && !last.Same(req))break;
+                            if(letters.Length<Engine.MaxCode)letters.Append((char)('a'+req.Key-Keys.A));
+                            last=req;
+                        }
+                        if(notify)target.BeginInvoke(flush);
+                        continue;
+                    }
                     start=Stopwatch.GetTimestamp(); reply=null; ready.Reset();
                     target.BeginInvoke(decode);
                     ready.Wait();
                     if(reply==null || timeout.IsCancellationRequested)break;
-                    if(req.Operation==5){
-                        if((reply[4]&3)!=3 || reply.Length!=12)break;
-                        continue;
-                    }
                     pipe.Write(reply,0,reply.Length);
                     if ((reply[4]&6)==0 || req.Operation==2) break;
                 }

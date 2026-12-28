@@ -359,6 +359,19 @@ internal sealed class Engine
         }
     }
 
+    // TSF has already accepted each plain letter within this composition.
+    // Skip transient intermediate conversions if several arrived together.
+    internal Result Extend(string letters)
+    {
+        if(!Composing || Partial || Ascii || string.IsNullOrEmpty(letters))return Passed;
+        int count=Math.Min(MaxCode-Raw.Length,letters.Length);
+        if(count==0)return Taken;
+        Raw=Raw.Insert(Cursor,letters.Substring(0,count));
+        Cursor+=count;
+        Rebuild();
+        return Taken;
+    }
+
     internal Result Handle(Keys key, bool shift = false)
     {
         if (key == Keys.ShiftKey)

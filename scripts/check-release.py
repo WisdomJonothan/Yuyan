@@ -5,8 +5,8 @@ import zipfile
 
 root=Path(__file__).resolve().parents[1]
 artifacts=root/"artifacts"
-prefix="Yuyan-0.1.0-"
-files=[artifacts/(prefix+n) for n in ("Windows-x64-Setup.exe","Windows-x64-Portable.zip","Android.apk","iOS-Source.zip")]
+files=[artifacts/("Yuyan-0.1.1-"+n) for n in ("Windows-x64-Setup.exe","Windows-x64-Portable.zip")]
+files.extend(artifacts/("Yuyan-0.1.0-"+n) for n in ("Android.apk","iOS-Source.zip"))
 setup,win,apk,ios=files
 with zipfile.ZipFile(win) as w, zipfile.ZipFile(apk) as a, zipfile.ZipFile(ios) as i:
     for archive in (w,a,i):
@@ -39,4 +39,5 @@ with zipfile.ZipFile(win) as w, zipfile.ZipFile(apk) as a, zipfile.ZipFile(ios) 
     print("Verified archives, desktop installer payload, shared data and notices.")
 lines=[hashlib.sha256(p.read_bytes()).hexdigest()+"  "+p.name for p in files]
 (artifacts/"SHA256SUMS.txt").write_text("\n".join(lines)+"\n",encoding="ascii",newline="\n")
+(artifacts/"SHA256SUMS-Windows.txt").write_text("\n".join(lines[:2])+"\n",encoding="ascii",newline="\n")
 print("\n".join(lines))

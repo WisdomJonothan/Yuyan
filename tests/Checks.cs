@@ -36,6 +36,16 @@ internal static class Checks
         }
         Type("nihao");
         Check(engine.Handle(Keys.Space).Text == "你好", "space");
+        Type("n");
+        Check(engine.Extend("ihao").Eaten && engine.Handle(Keys.Space).Text=="你好","letter batch");
+        Type("nh");
+        engine.Handle(Keys.Left);
+        engine.Extend("i");
+        Check(engine.Raw=="nih" && engine.Cursor==2,"batch insertion");
+        engine.Extend(new string('a',100));
+        Check(engine.Raw.Length==Engine.MaxCode && engine.Cursor==Engine.MaxCode-1,"batch cap");
+        engine.Reset();
+        Check(!engine.Extend("cancelled").Eaten,"stale batch");
         Type("shi");
         string pin=engine.Choices[1].Text;
         Check(engine.TogglePin(1) && engine.Choices[0].Text==pin && engine.Source=="置顶","pin");
