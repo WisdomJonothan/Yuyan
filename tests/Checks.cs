@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Diagnostics;
+using System.Drawing;
 using System.Globalization;
 using System.Text;
 using System.Collections.Generic;
@@ -25,6 +26,42 @@ internal static class Checks
         times.OrderBy(n => n).ElementAt(Math.Max(0, (int)Math.Ceiling(times.Count * fraction) - 1));
 
     private static Keys Key(char c) => c == '\'' ? Keys.OemQuotes : Keys.A + (c - 'a');
+
+    private static void Popup(Engine engine, Options options)
+    {
+        using var popup = new CandidateWindow();
+        var desktop=new Rectangle(-1920,-200,1920,1080);
+        var edge=new Rectangle(-8,848,1,22);
+        int tests=0;
+        foreach(float scale in new[]{1f,1.25f,1.5f,2f})
+        foreach(bool large in new[]{false,true})
+        {
+            options.Large=large;
+            engine.Reset(); engine.SetCode("shurufa");
+            var first=new Frame(engine,options,edge);
+            var r=popup.LayoutPopup(first,desktop,scale);
+            Check(r.Bottom<=edge.Top && desktop.Contains(r),"right/bottom placement");
+            Check(r.Height<=(large ? 75 : 61)*scale && r.Width<=(large ? 410 : 336)*scale,"popup budget");
+            int x=(int)(12*scale), y=(int)((large ? 46 : 38)*scale);
+            Check(popup.Hit(new Point(x,y))==0,"first candidate");
+            Check(popup.Hit(new Point(r.Width-x,y))==4,"last candidate");
+            Check(popup.Hit(new Point(r.Width-x,x))==-3,"next page");
+            Check(popup.Hit(new Point(r.Width-(int)(49*scale),x))==-99,"disabled previous");
+            engine.Handle(Keys.PageDown);
+            var page=popup.LayoutPopup(new Frame(engine,options,edge),desktop,scale);
+            Check(popup.Hit(new Point(page.Width-(int)(49*scale),x))==-2,"previous page");
+            var narrow=new Rectangle(-320,0,320,600);
+            var top=new Rectangle(-320,4,1,20);
+            engine.SetCode("woxiangqubeijing");
+            var wrapped=popup.LayoutPopup(new Frame(engine,options,top),narrow,scale);
+            Check(wrapped.Top>top.Bottom && narrow.Contains(wrapped) && wrapped.Height>r.Height,"wrap on narrow desktop");
+            var toast=popup.LayoutPopup(new Frame(engine,options,top,"中"),narrow,scale);
+            Check(toast.Height<r.Height && popup.Hit(new Point(x,x))==-99,"toast is not selectable");
+            tests++;
+        }
+        engine.Reset(); options.Large=false;
+        Console.WriteLine("Candidate layout passed: {0} scale/size combinations",tests);
+    }
 
     internal static void Unit(Engine engine, Options options)
     {
@@ -286,6 +323,7 @@ internal static class Checks
             var options = new Options();
             using var rime = new Rime(Path.Combine(Path.GetTempPath(), "YuyanChecks"));
             var engine = new Engine(rime, options, null);
+            Popup(engine, options);
             Unit(engine, options);
             options.Remember = false;
             Basic(engine,"typing");Basic(engine,"holdout");

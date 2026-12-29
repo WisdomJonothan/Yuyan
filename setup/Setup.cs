@@ -16,13 +16,13 @@ using Microsoft.Win32;
 
 [assembly:AssemblyTitle("语燕拼音安装程序")]
 [assembly:AssemblyProduct("语燕拼音")]
-[assembly:AssemblyVersion("0.1.1.0")]
+[assembly:AssemblyVersion("0.1.2.0")]
 
 namespace Yuyan;
 
 internal static class Setup
 {
-    internal const string Version="0.1.1";
+    internal const string Version="0.1.2";
     private const string Uninstall=@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Yuyan";
     private const string RunPath=@"Software\Microsoft\Windows\CurrentVersion\Run";
     private static readonly string Home=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Yuyan");
@@ -235,7 +235,7 @@ internal static class Setup
         cls.InvokeMember("Save",BindingFlags.InvokeMethod,null,link,null);
         Marshal.FinalReleaseComObject(link);Marshal.FinalReleaseComObject(shell);
     }
-    internal static void Install(bool startup,bool launch)
+    internal static bool Install(bool startup,bool launch)
     {
         Stop();
         var old=Installed();
@@ -260,6 +260,7 @@ internal static class Setup
             }
             try { Shortcut(app); } catch(COMException) { } catch(TargetInvocationException) { }
             if(launch)Process.Start(new ProcessStartInfo(app,"--tray"){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Current});
+            return old!=null && !string.Equals(old,Current,StringComparison.OrdinalIgnoreCase);
         }
         catch
         {
@@ -326,9 +327,11 @@ internal sealed class Wizard : Form
         message.Text="正在安装。若系统显示权限提示，请确认后继续。";
         try
         {
-            await Task.Run(()=>Setup.Install(check,true));
+            bool upgraded=await Task.Run(()=>Setup.Install(check,true));
             Status=0;installed=true;button.Text="打开试打";
-            message.Text="安装完成。用 Win + 空格切换到「语燕拼音」，轻按 Shift 切换中英文。\n\n托盘中可打开设置。需要卸载时，在 Windows 已安装的应用中找到语燕。";
+            message.Text=upgraded
+                ? "已更新。用 Win + 空格切换到「语燕拼音」。\n\n若原先打开的应用没有候选窗，请先保存内容，完全退出该应用后重新打开。无需重启电脑。"
+                : "安装完成。用 Win + 空格切换到「语燕拼音」，轻按 Shift 切换中英文。\n\n托盘中可打开设置。需要卸载时，在 Windows 已安装的应用中找到语燕。";
         }
         catch(Exception ex)
         {

@@ -14,18 +14,23 @@
 
 打完「医生说我的身体正在逐渐」再输入 `huifu`，语燕可以根据前文把「恢复」排到「回复」前面。Windows 可用本机 Qwen3 0.6B 帮忙选词。未安装模型时，照常打拼音、选词、翻页。迟到的建议会单独标出，按 Tab 才采纳。
 
-<p align="center"><img src="docs/candidate.png" alt="语境选词示例，恢复在首位" width="580"></p>
+<p align="center">
+  <img src="docs/candidate.png" alt="浅色候选窗，语境选词将恢复排在首位" width="400">
+  <img src="docs/candidate-dark.png" alt="深色候选窗，语境选词将恢复排在首位" width="400">
+</p>
 
 ## 下载公开测试版
 
 | 平台 | 下载 | 开始使用 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [0.1.1 安装程序 · 21.2 MB](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.1/Yuyan-0.1.1-Windows-x64-Setup.exe) | 需要简体中文语言和管理员授权。安装后按 Win + 空格选择语燕 |
-| Windows 免注册试打 | [0.1.1 便携包 · 21.2 MB](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.1/Yuyan-0.1.1-Windows-x64-Portable.zip) | 解压运行 Yuyan.exe。仅在试打页输入，不注册系统输入法 |
+| Windows 10 / 11 x64 | [0.1.2 安装程序 · 21.2 MB](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.2/Yuyan-0.1.2-Windows-x64-Setup.exe) | 需要简体中文语言和管理员授权。安装后按 Win + 空格选择语燕 |
+| Windows 免注册试打 | [0.1.2 便携包 · 21.2 MB](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.2/Yuyan-0.1.2-Windows-x64-Portable.zip) | 解压运行 Yuyan.exe。仅在试打页输入，不注册系统输入法 |
 | Android 8.0+ | [签名 APK · 34.2 MB](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.0/Yuyan-0.1.0-Android.apk) | 打开引导页，在系统设置启用后选为键盘。[安卓说明](docs/android.md) |
 | iOS 15+ 开发版 | [Xcode 源码与词库 · 15.7 MB](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.0/Yuyan-0.1.0-iOS-Source.zip) | 需在 Mac 上用 Xcode 构建、签名。尚无可直接安装的 IPA。[iPhone 说明](docs/ios.md) |
 
-请核对 [Windows 0.1.1 校验清单](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.1/SHA256SUMS-Windows.txt) 或 [手机 0.1.0 校验清单](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.0/SHA256SUMS.txt)。Windows 安装程序没有 Authenticode 签名，系统可能提示未知发布者。安卓通过独立应用签名分发。首次试用建议保留原输入法。更新 Windows 版后，已打开的应用可能需要重新启动才能载入新版输入组件。
+请核对 [Windows 0.1.2 校验清单](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.2/SHA256SUMS-Windows.txt) 或 [手机 0.1.0 校验清单](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.0/SHA256SUMS.txt)。Windows 安装程序没有 Authenticode 签名，系统可能提示未知发布者。安卓通过独立应用签名分发。首次试用建议保留原输入法。
+
+从 Windows 0.1.0 或 0.1.1 升级时，如果原先打开的应用打不出字，先保存内容，完全退出该应用再打开。加载 0.1.2 组件后，可在后续兼容升级时连接新安装目录中的后台。[升级说明](docs/0.1.2.md)
 
 ## 手机键盘
 

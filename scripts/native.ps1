@@ -16,6 +16,10 @@ try {
         & $compiler @common -shared native/service.cpp native/exports.def "-Wl,--kill-at" @libs -o "out/$name.dll"
         if ($LASTEXITCODE) { throw "$arch text service build failed" }
         if ($TestTools) {
+            & $compiler @common tests/host-path.cpp @libs -o "out/HostPath-$arch.exe"
+            if ($LASTEXITCODE) { throw "$arch host path test build failed" }
+            & ".\out\HostPath-$arch.exe"
+            if ($LASTEXITCODE) { throw "$arch host path checks failed" }
             New-Item -Type Directory -Force -Path out\local | Out-Null
             & $compiler @common -DYUYAN_QA -shared native/service.cpp native/exports.def "-Wl,--kill-at" @libs -o "out/local/$name.dll"
             if ($LASTEXITCODE) { throw "$arch local test adapter build failed" }

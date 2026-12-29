@@ -5,7 +5,7 @@ import zipfile
 
 root=Path(__file__).resolve().parents[1]
 artifacts=root/"artifacts"
-files=[artifacts/("Yuyan-0.1.1-"+n) for n in ("Windows-x64-Setup.exe","Windows-x64-Portable.zip")]
+files=[artifacts/("Yuyan-0.1.2-"+n) for n in ("Windows-x64-Setup.exe","Windows-x64-Portable.zip")]
 files.extend(artifacts/("Yuyan-0.1.0-"+n) for n in ("Android.apk","iOS-Source.zip"))
 setup,win,apk,ios=files
 with zipfile.ZipFile(win) as w, zipfile.ZipFile(apk) as a, zipfile.ZipFile(ios) as i:

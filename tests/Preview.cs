@@ -45,8 +45,12 @@ internal static class Preview
         e.Example("医生说我的身体正在逐渐","");
         e.Apply(new Prediction(e.Context,"恢复正常",new(){{"恢复",.85}},1));
         e.SetCode("huifu"); Popup("candidate");
+        opts.Dark=true; Popup("candidate-dark"); opts.Dark=false;
         e.SetCode("shurufa"); Popup("normal");
+        e.Handle(Keys.Oemplus); Popup("page");
         e.SetCode("woxiangqubeijing"); Popup("long");
+        e.SetCode("nihao"); Popup("hello");
+        e.SetCode("huifu"); e.Handle(Keys.Left); Popup("cursor");
         opts.Dark=true;
         e.SetCode("xiaolian"); Popup("dark");
         opts.Large=true;
