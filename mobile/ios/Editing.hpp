@@ -149,6 +149,37 @@ public:
     }
 };
 
+// Page numbers refer to the immutable candidate vector. In particular,
+// selecting a row on page four must not index into the first five results.
+struct SentencePage {
+    size_t start,end,total,step;
+    SentencePage(size_t count,size_t requested,bool compact) :total(count),step(compact?3:5) {
+        start=count?std::min(requested,count-1)/step*step:0;
+        end=std::min(start+step,count);
+    }
+    size_t previous() const {return start>=step?start-step:0;}
+    size_t next() const {return end<total?end:start;}
+};
+
+// All indices here are BMP Han character offsets, the same units NSString
+// uses for this dictionary. Preserve matching tails after a length change.
+inline std::vector<size_t> changedCharacters(View base,View candidate) {
+    std::vector<size_t> indices;
+    if(!Decoder::han(base) || !Decoder::han(candidate))return indices;
+    auto n=base.size()/3,m=candidate.size()/3;
+    if(n==m){
+        for(size_t i=0;i<n;++i)if(base.substr(i*3,3)!=candidate.substr(i*3,3))indices.push_back(i);
+        return indices;
+    }
+    size_t left=0,right=0;
+    while(left<std::min(n,m) && base.substr(left*3,3)==candidate.substr(left*3,3))++left;
+    while(right+left<std::min(n,m) &&
+          base.substr((n-1-right)*3,3)==candidate.substr((m-1-right)*3,3))++right;
+    for(size_t i=left;i<m-right;++i)indices.push_back(i);
+    if(indices.empty())indices.push_back(std::min(m-1,left));
+    return indices;
+}
+
 // A local correction never writes into the host. Each change preserves all
 // other characters, the input keys, and any explicit syllable boundaries.
 class Revision {
@@ -156,7 +187,7 @@ class Revision {
     Candidate original,current;
     std::vector<Candidate> history;
     size_t focus=0;
-    bool nine=false;
+    bool nine=false,alternate=false;
     static bool fits(View keys,View locked,const Candidate &row){
         if(keys.empty() || row.shortCode || row.used!=keys.size() || !Decoder::han(row.text))return false;
         if(row.text.size()/3!=1+size_t(std::count(row.spelling.begin(),row.spelling.end(),'\'')))return false;
@@ -170,44 +201,63 @@ class Revision {
         for(;i>0;--i)pos=current.spelling.find('\'',pos)+1;
         return pos;
     }
-    size_t start(bool pair) const {return pair && count()>1 && focus+1==count()?focus-1:focus;}
-    Text fragment(bool pair) const {
-        size_t first=start(pair),end=first+(pair?2:1);
+    size_t start(bool pair,bool prior=false) const {
+        return pair && focus && (prior || focus+1==count())?focus-1:focus;
+    }
+    Text fragment(bool pair,bool prior=false) const {
+        size_t first=start(pair,prior),end=first+(pair?2:1);
         return current.spelling.substr(position(first),position(end)-position(first)-(end<count()?1:0));
     }
-    bool allowed(const Candidate &w,bool pair) const {
+    bool allowed(const Candidate &w,bool pair,bool prior) const {
         if(!active() || w.shortCode || (pair && count()<2))return false;
-        size_t first=start(pair),length=pair?2:1;
-        auto spelling=fragment(pair);
+        size_t first=start(pair,prior),length=pair?2:1;
+        auto spelling=fragment(pair,prior);
         Text keys=nine?Decoder::digits(spelling):Decoder::letters(spelling);
         if(!fits(keys,{},w) || w.text==current.text.substr(3*first,3*length))return false;
-        Candidate candidate=patched(w,pair);
+        Candidate candidate=patched(w,pair,prior);
         return fits(code,lock,candidate);
     }
-    Candidate patched(const Candidate &w,bool pair) const {
-        size_t first=start(pair),length=pair?2:1;
+    Candidate patched(const Candidate &w,bool pair,bool prior) const {
+        size_t first=start(pair,prior),length=pair?2:1;
         Candidate result=current;
         result.text.replace(first*3,length*3,w.text);
-        result.spelling.replace(position(first),fragment(pair).size(),w.spelling);
+        result.spelling.replace(position(first),fragment(pair,prior).size(),w.spelling);
         return result;
+    }
+    // Read a proposed replacement by key offsets, not by character index.
+    // A good alternative sentence can split the earlier digits differently.
+    static Candidate slice(const Candidate &row,size_t from,size_t length){
+        size_t offset=0,index=0,first=Text::npos;
+        for(size_t i=0;i<row.spelling.size();++i){
+            if(row.spelling[i]=='\''){++index;continue;}
+            if(offset==from && (i==0 || row.spelling[i-1]=='\''))first=index;
+            if(++offset==from+length){
+                if(first==Text::npos || (i+1<row.spelling.size() && row.spelling[i+1]!='\''))return {};
+                return {row.text.substr(first*3,(index-first+1)*3),
+                        row.spelling.substr(from+first,i+1-from-first),length,row.score,false};
+            }
+        }
+        return {};
     }
 public:
     bool active() const {return !code.empty();}
     bool matches(View input,View locked) const {return active() && code==input && lock==locked;}
     bool changed() const {return active() && current.text!=original.text;}
+    bool pending() const {return active() && (alternate || changed());}
     bool canUndo() const {return !history.empty();}
     const Candidate &preview() const {return current;}
     size_t count() const {return current.text.size()/3;}
     size_t index() const {return focus;}
-    Text selected(bool pair=false) const {
-        return active()?current.text.substr(3*start(pair),pair?6:3):Text{};
+    Text selected(bool pair=false,bool prior=false) const {
+        return active()?current.text.substr(3*start(pair,prior),pair?6:3):Text{};
     }
     Text reading() const {return active()?fragment(false):Text{};}
     void clear(){*this=Revision{};}
     static bool available(View input,View locked,const Candidate &row){return fits(input,locked,row);}
-    bool begin(View input,View locked,const Candidate &row){
+    bool begin(View input,View locked,const Candidate &row,bool fromAlternate=false){
         if(!fits(input,locked,row))return false;
         code=input;lock=locked;original=current=row;history.clear();focus=0;nine=code.front()<='9';
+        alternate=fromAlternate;
         return true;
     }
     void select(size_t i){if(i<count())focus=i;}
@@ -220,29 +270,35 @@ public:
             if(s.size()==py.size() && s!=py)result.push_back(s);
         return result;
     }
-    std::vector<Candidate> options(Decoder &d,View sound,bool pair) const {
+    std::vector<Candidate> options(Decoder &d,View sound,bool pair,bool prior=false,
+                                   const std::vector<Candidate> &sentences={}) const {
         if(!active() || (pair && count()<2))return {};
-        Text keys=pair?Decoder::letters(fragment(true)):Text(sound);
+        const size_t first=start(pair,prior),offset=position(first)-first;
+        const auto letters=Decoder::letters(fragment(pair,prior));
+        const bool specific=!pair && !sound.empty();
+        const Text keys=specific?Text(sound):code.substr(offset,letters.size());
         std::vector<Candidate> rows;
         std::unordered_set<Text> seen;
-        auto append=[&](View key) {
-            for(auto &w:d.replacements(key)) {
-                // "xian" can be a single character or "xi'an". Keep
-                // resegmented words as well as same-syllable homophones.
-                if(!pair && w.spelling!=sound && Decoder::letters(w.spelling)!=sound)continue;
-                if(allowed(w,pair) && seen.insert(w.text).second)rows.push_back(w);
-            }
+        auto append=[&](const Candidate &w) {
+            if(w.used!=keys.size() || w.shortCode || seen.count(w.text))return;
+            if(specific && Decoder::letters(w.spelling)!=sound)return;
+            if(allowed(w,pair,prior)){rows.push_back(w);seen.insert(w.text);}
         };
-        append(keys);
-        if(pair && nine)append(Decoder::digits(keys));
+        for(const auto &sentence:sentences)if(fits(code,lock,sentence))
+            append(slice(sentence,offset,letters.size()));
+        // A fresh local search also recovers two words that were never
+        // stored as one dictionary entry. Skip partial and abbreviated hits.
+        for(const auto &w:d.lookup(keys,{},{},-1,false))append(w);
+        for(const auto &w:d.replacements(keys))append(w);
+        if(!specific && nine)for(const auto &w:d.replacements(letters))append(w);
         return rows;
     }
-    bool replace(const Candidate &w,bool pair){
-        if(!allowed(w,pair))return false;
+    bool replace(const Candidate &w,bool pair,bool prior=false){
+        if(!allowed(w,pair,prior))return false;
         history.push_back(current);
         if(history.size()>16)history.erase(history.begin());
-        auto at=start(pair);
-        current=patched(w,pair);
+        auto at=start(pair,prior);
+        current=patched(w,pair,prior);
         focus=at;
         return true;
     }
@@ -253,7 +309,7 @@ public:
         }
     }
     void promote(std::vector<Candidate> &rows) const {
-        if(!changed())return;
+        if(!pending())return;
         rows.erase(std::remove_if(rows.begin(),rows.end(),[&](const auto &w){return w.text==current.text;}),rows.end());
         rows.insert(rows.begin(),current);
     }

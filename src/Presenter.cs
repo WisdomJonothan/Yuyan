@@ -15,6 +15,8 @@ internal sealed class Frame
     internal readonly string Skin, Title, Tag, Hint, Toast;
     internal readonly string[] Items;
     internal readonly string[] Syllables;
+    internal readonly string OrderHint="";
+    internal readonly string CompareWith;
     internal readonly Rectangle Caret;
     private Frame(Options options)
     {
@@ -38,6 +40,14 @@ internal sealed class Frame
             Tag=engine.Choices.Count==0 ? "无替换" : engine.Private ? "隐私 · 改字" : "← 改字 →";
         }
         else if (engine.CanCorrect && Tag=="")Tag="↑ 改字";
+        if(engine.CanSwitchOrder)
+        {
+            OrderHint=engine.OriginalOrder ? "− 更多整句" : "− 原顺序";
+            Tag=(Tag=="" ? "" : Tag+"    ")+OrderHint;
+        }
+        if(engine.Composing && !engine.Editing && engine.Choices.Count>0 && !engine.OriginalOrder &&
+           engine.Choices.Any(c=>c.Index==Choice.Variant))
+            CompareWith=engine.Display(engine.Choices[0].Text);
         if (Syllables!=null)Title=string.Join(" ",Syllables);
         Hint=toast=="" ? engine.Display(engine.Hint) : "";
         Items=engine.Choices.Skip(Page*Engine.PageSize).Take(Engine.PageSize)

@@ -66,7 +66,7 @@ $env:ANDROID_HOME = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
 .\scripts\build.ps1 -Target Android
 ```
 
-这个流程使用 `javac`、D8、AAPT2、zipalign 和 apksigner，自动执行九键与二十六键解码测试、签名及对齐验证，并列出 APK 权限。调试包在 `artifacts\Yuyan-0.1.4-Android-debug.apk`，调试密钥在 `.cache\debug.p12`。调试密钥仅用于开发。每次运行都会创建独立的临时打包目录并在退出时清理本次目录。构建中断时可以保留之前验证通过的 APK。
+这个流程使用 `javac`、D8、AAPT2、zipalign 和 apksigner，自动执行九键与二十六键解码测试、签名及对齐验证，并列出 APK 权限。调试包在 `artifacts\Yuyan-0.1.5-Android-debug.apk`，调试密钥在 `.cache\debug.p12`。调试密钥仅用于开发。每次运行都会创建独立的临时打包目录并在退出时清理本次目录。构建中断时可以保留之前验证通过的 APK。
 
 ### 界面回归
 
@@ -92,14 +92,14 @@ try {
     $env:YUYAN_STORE_PASS = $null
     $password.Dispose()
 }
-.\scripts\test-android-ui.ps1 -Apk 'artifacts\Yuyan-0.1.4-Android.apk'
+.\scripts\test-android-ui.ps1 -Apk 'artifacts\Yuyan-0.1.5-Android.apk'
 ```
 
 独立脚本 `.\scripts\android.ps1 -Release -SkipData` 使用相同的签名参数，适合复用现有移动词库。调试包和正式包签名不同，不能直接覆盖安装。不同签名、SDK 和词库版本生成的文件校验值可能不同。
 
 ## 发布前核对
 
-Windows、Android 和 iOS 源码包统一使用 0.1.4。Windows 便携包与注册版的进程和设置分开，不含注册所需的组件。独立开发测试包的命令见[试用指南](preview.md)。
+Windows、Android 和 iOS 源码包统一使用 0.1.5。Windows 便携包与注册版的进程和设置分开，不含注册所需的组件。独立开发测试包的命令见[试用指南](preview.md)。
 
 在 Windows 和安卓正式包均已生成后，执行以下命令打包 iOS 源码、验证各端词库和版权声明、核对 Windows 安装程序的嵌入内容，并为四份文件生成完整校验清单和单独的 Windows 校验清单。
 
@@ -112,13 +112,13 @@ $py = .\scripts\build.ps1 -Target Python
 
 ## 可选复现字间搭配表
 
-仓库已经包含 pairs.bin 和 triples.bin，普通构建无需下载对话或安装 NumPy。若要独立复现，可从[固定版本中文分片](https://huggingface.co/datasets/DALabCommunity/Haidass-Chat-2.0-146M-Data/blob/1215c7d20ee5e1a8c0e7b4111a13b65278da9e77/zh/haidass_zh_part_00.jsonl.gz)取第一份压缩包，在已安装 NumPy 的 Python 3.11 环境运行。脚本验证来源文件、只统计相邻汉字及起止位置，需要约 600 MB 临时文件。请将输入文件放在仓库外或 .cache 目录中。
+仓库已包含 pairs.bin 和 triples.bin，普通构建无需下载对话或安装 NumPy。要独立复现，请取 [LCCC-base 训练集](https://huggingface.co/datasets/silver/lccc/blob/5bd582fa28cd7143f2f9c852e08e23089d677c44/lccc_base_train.jsonl.gz)和 [Haidass 中文首个分片](https://huggingface.co/datasets/DALabCommunity/Haidass-Chat-2.0-146M-Data/blob/1215c7d20ee5e1a8c0e7b4111a13b65278da9e77/zh/haidass_zh_part_00.jsonl.gz)，在已安装 NumPy 的 64 位 Python 3.11 环境运行。脚本先核对文件摘要，再生成统计表。临时排序文件约 2.26 GB，另需数 GB 内存。请将输入文件放在仓库外或 .cache 目录中。
 
 ```powershell
-python scripts/context.py .cache/haidass_zh_part_00.jsonl.gz --out out/rebuilt
+python scripts/dialogue.py .cache/lccc_base_train.jsonl.gz .cache/haidass_zh_part_00.jsonl.gz --out out/rebuilt
 foreach ($f in "pairs.bin","triples.bin") {
     if ((Get-FileHash "out/rebuilt/$f").Hash -ne (Get-FileHash "data/$f").Hash) { throw $f }
 }
 ```
 
-交互复测见[操作与准确率记录](evaluation-014.md)。版权和修改说明见 [NOTICE](../NOTICE.md)。
+从旧版升级构建目录时，先运行一次 scripts/data.py 以生成 Windows 需要的 out/data/readings.tsv。交互复测见[操作与准确率记录](evaluation-015.md)。版权和修改说明见 [NOTICE](../NOTICE.md)。

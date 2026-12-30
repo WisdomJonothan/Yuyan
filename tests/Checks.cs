@@ -285,6 +285,24 @@ internal static class Checks
         var rect=popup.LayoutPopup(frame,new Rectangle(0,0,1200,800),1);
         int at=Engine.EditPickBase+3;
         Check(Enumerable.Range(0,rect.Width).Any(x=>popup.Hit(new Point(x,10))==at),"syllable hit");
+        Check(Enumerable.Range(0,rect.Width).Any(x=>popup.Hit(new Point(x,10))==-2),"original list hit");
+        const string fixedText="帮我带杯咖啡";
+        int variant=engine.Choices.FindIndex(c=>c.Index==Choice.Variant && c.Text==fixedText);
+        Check(variant>0 && variant<5 && frame.CompareWith==start,"automatic whole-sentence option");
+        var expanded=engine.Choices.ToArray();
+        engine.Handle(Keys.PageDown);engine.Handle(Keys.PageUp);
+        Check(expanded.SequenceEqual(engine.Choices) && !engine.OriginalOrder,"stable order after paging");
+        engine.Handle(Keys.OemMinus);
+        Check(engine.OriginalOrder && engine.Choices.All(c=>c.Index!=Choice.Variant) &&
+            engine.Choices.All(expanded.Contains) && engine.Choices[0].Text==start,"keep every original candidate");
+        engine.Handle(Keys.PageUp);
+        Check(!engine.OriginalOrder && expanded.SequenceEqual(engine.Choices),"restore expanded list");
+        Check(engine.Handle(Keys.D1+variant).Text==fixedText,"one-key whole-sentence selection");
+        opts.Sentence=false;engine.SetCode(raw);
+        Check(!engine.CanSwitchOrder && engine.Choices.All(c=>c.Index!=Choice.Variant),"automatic suggestions off");
+        opts.Sentence=true;engine.SetPrivate(true);engine.SetCode(raw);
+        Check(!engine.CanSwitchOrder && engine.Choices.All(c=>c.Index!=Choice.Variant),"private original candidates");
+        engine.SetPrivate(false);engine.SetCode(raw);
         Check(engine.Click(at).Eaten && engine.Editing && engine.EditTitle.Contains("【被】"),"edit middle");
         engine.Handle(Keys.Left); Check(engine.EditTitle.Contains("【带】"),"move a syllable");
         engine.Handle(Keys.Escape);
@@ -295,7 +313,7 @@ internal static class Checks
         int cup=engine.Choices.FindIndex(c=>c.Text=="杯");
         Check(cup>=0 && cup<5,"edit first page");
         Check(engine.Handle(Keys.D1+cup).Text=="" && engine.Choices[0].Text=="帮我带杯咖啡" &&
-            engine.Raw==raw,"replace one syllable without commit");
+            engine.Raw==raw && engine.Choices.All(c=>c.Index!=Choice.Variant),"replace one syllable without commit");
         engine.Handle(Keys.Back);
         Check(engine.Choices[0].Text==start && engine.Raw==raw,"undo correction");
         engine.Click(at);
@@ -310,6 +328,14 @@ internal static class Checks
         Check(engine.Handle(Keys.Space).Text=="我预订的火车票","two-syllable edit");
         engine.SetCode(raw); engine.Handle(Keys.Up);engine.Reset();
         Check(!engine.Editing && !engine.Click(at).Eaten && !engine.Composing,"focus change");
+        engine.SetCode("wobuyunxuyourenzaikeshangshuijue");
+        Check(engine.Choices[0].Text=="我不允许有人在课上睡觉" && engine.Choices[0].Index==Choice.Variant &&
+            engine.Choices[1].Text=="我不允许有人在课上水蕨","strong local replacement retains original at #2");
+        string previous=engine.Choices[1].Text;
+        engine.Handle(Keys.OemMinus);
+        Check(engine.Choices[0].Text==previous,"restore previous head");
+        engine.Handle(Keys.OemMinus);
+        Check(engine.Handle(Keys.D2).Text==previous,"previous head remains selectable");
 
         string path=Path.Combine(Path.GetTempPath(),"YuyanPrefs-"+Guid.NewGuid().ToString("N")+".bin");
         try

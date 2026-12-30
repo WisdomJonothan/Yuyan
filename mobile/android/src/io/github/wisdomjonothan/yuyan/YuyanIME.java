@@ -36,7 +36,7 @@ public class YuyanIME extends InputMethodService {
     private boolean active;
     private int termMask,resetVersion;
     private SharedPreferences prefs,pins;
-    private LinearLayout shell,board,body,strip;
+    private LinearLayout shell,board,body,strip,jumps;
     private String code="", filter="", previous="";
     private Skin skin,paintedSkin;
     private int page=TYPE, bg,normal,aux,ink,quiet,mint,accent,actionKey,actionInk,keyHeight,caret;
@@ -417,7 +417,7 @@ public class YuyanIME extends InputMethodService {
     }
     private void drawStrip(){
         if(strip==null)return;
-        strip.removeAllViews();choices.clear();
+        strip.removeAllViews();choices.clear();jumps=null;
         // Keep the key rows in one place as composition starts and ends.
         int header=landscape?28:36, height=landscape?40:48;
         if(page==SKINS){
@@ -467,14 +467,16 @@ public class YuyanIME extends InputMethodService {
             LinearLayout pre=row(strip,header);
             LinearLayout group=scrolling(pre);
             String py=choices.isEmpty()?code:choices.get(0).spelling.replace('\'',' ');
-            String preview=markedCode();
-            if(nine && filter.isEmpty() && !py.equals(code) && code.length()<=8)preview+="   "+py;
+            String preview=editing!=null && editing.selected>=0?
+                    "第 "+(editing.selected+1)+" 字  "+editing.sound():markedCode();
+            if(repairs==null && nine && filter.isEmpty() && !py.equals(code) && code.length()<=8)preview+="   "+py;
             TextView raw=chip(group,preview,true,14,()->{caret=code.length();updateFilter("");});
             raw.setContentDescription(code+"，点按移到末尾并取消音节限定");
+            if(repairs!=null){raw.setClickable(false);raw.setContentDescription(preview);}
             if(!choices.isEmpty() && choices.get(0).text.equals(pinned))
                 chip(group,"已置顶",false,13,()->Toast.makeText(this,"长按候选取消置顶",Toast.LENGTH_SHORT).show());
             if(repairs!=null){
-                String help=editing==null?"选一处读音":editing.selected>=0?"换第 "+(editing.selected+1)+" 字":editing.changed()?"可继续改字":"点字替换";
+                String help=editing==null?"选一处读音":editing.selected>=0?"选字或词":editing.changed()?"可继续改字":"点字替换";
                 TextView title=chip(group,help,false,14,()->{});
                 title.setClickable(false);
             }else if(revised!=null){
@@ -482,7 +484,9 @@ public class YuyanIME extends InputMethodService {
             }else if(correction!=null){
                 chip(group,correction.to+" ×",true,14,()->updateFilter(filter));
             }else if(nine)spellings(group);
-            else if(!py.equals(code))chip(group,py,false,14,()->{caret=code.length();drawStrip();});
+            else if(!py.equals(code))chip(group,py,false,14,()->{
+                caret=code.length();drawStrip();if(expanded)drawKeys();
+            });
             boolean canEdit=!choices.isEmpty() && (WordEditor.supports(code,choices.get(0))
                     || (nine && code.length()>=4 && !choices.get(0).abbreviated && choices.get(0).used==code.length()));
             if(!secret && model!=null && code.indexOf('\'')<0 &&
@@ -498,6 +502,13 @@ public class YuyanIME extends InputMethodService {
             TextView cancel=button("×",22,quiet,bg,()->{reset();refresh();});
             cancel.setContentDescription("取消拼音");pre.addView(cancel,new LinearLayout.LayoutParams(dp(44),-1));
             LinearLayout line=row(strip,height);
+            if(expanded && repairs==null && choices.size()>=6 && choices.get(0).text.length()>=5){
+                jumps=new LinearLayout(this);
+                line.addView(jumps,new LinearLayout.LayoutParams(0,-1,1));
+                TextView less=button("⌃",23,accent,bg,()->{expanded=false;refresh();});
+                less.setContentDescription("收起候选");line.addView(less,new LinearLayout.LayoutParams(dp(43),-1));
+                return;
+            }
             LinearLayout candidates=scrolling(line);
             if(repairs!=null){
                 // While comparing pronunciations, tapping any preview must
@@ -939,23 +950,121 @@ public class YuyanIME extends InputMethodService {
             letters.post(()->target.requestRectangleOnScreen(new Rect(0,0,target.getWidth(),target.getHeight()),true));
         }
     }
-    private void replacements(LinearLayout lines){
-        WordEditor draft=editing;
+    // A deliberate request to edit a non-leading candidate should keep
+    // that entire sentence, not quietly switch back to the decoder's first.
+    private void editCandidate(Decoder.Word word){
+        if(model==null || secret || !choices.contains(word) || !WordEditor.supports(code,word))return;
+        editing=new WordEditor(code,filter,word);
+        editing.selected=0;repairs=Collections.emptyList();
+        expanded=true;refresh();
+    }
+    private void commitDraft(WordEditor draft){
+        if(draft!=editing || !draft.changed() || !active || secret)return;
+        Decoder.Word selected=draft.result();
+        choices.add(0,selected);
+        if(!choose(selected,true))choices.remove(selected);
+    }
+    private void alternatives(LinearLayout lines,WordEditor draft,List<WordEditor.Option> options,
+                              int from,int to,int columns){
         int index=draft.selected;
-        List<Decoder.Word> values=draft.choices(model);
-        for(int start=0;start<values.size();start+=6){
+        for(int start=from;start<to;start+=columns){
             LinearLayout line=row(lines,keyHeight);
-            for(int i=start;i<Math.min(start+6,values.size());i++){
-                Decoder.Word w=values.get(i);
-                TextView option=key(line,w.text,1,20,normal,()->{
+            int stop=Math.min(start+columns,to);
+            for(int i=start;i<stop;i++){
+                WordEditor.Option option=options.get(i);
+                String label=option.single()?option.after:option.before+" → "+option.after;
+                TextView key=key(line,label,1,option.single()?20:16,option.single()?normal:mint,()->{
                     if(editing!=draft || index!=draft.selected || secret)return;
-                    draft.replace(w);drawStrip();drawKeys();
+                    draft.replace(option);drawStrip();drawKeys();
                 });
-                option.setContentDescription("改成 "+w.text+"，读音 "+w.spelling);
+                key.setContentDescription("换后 "+option.preview);
+                key.setTooltipText("读音 "+option.reading.replace('\'',' '));
             }
-            for(int j=values.size()-start;j<6;j++)line.addView(new Space(this),new LinearLayout.LayoutParams(0,-1,1));
+            for(int i=stop-start;i<columns;i++)
+                line.addView(new Space(this),new LinearLayout.LayoutParams(0,-1,1));
         }
     }
+    private void replacements(LinearLayout lines){
+        WordEditor draft=editing;
+        WordEditor.Options options=draft.choices(model);
+        List<WordEditor.Option> singles=options.singles,phrases=options.phrases;
+        if(singles.isEmpty() && phrases.isEmpty()){
+            TextView tip=key(row(lines,keyHeight),"暂无同码候选，试试相邻的字",1,15,bg,()->{});
+            tip.setClickable(false);return;
+        }
+        // Start with familiar single characters. Keep both sides of a
+        // collocation in sight, with more options in the same scroll view.
+        int first=Math.min(singles.size(),12),second=Math.min(phrases.size(),6);
+        alternatives(lines,draft,singles,0,first,6);
+        alternatives(lines,draft,phrases,0,second,3);
+        alternatives(lines,draft,singles,first,singles.size(),6);
+        alternatives(lines,draft,phrases,second,Math.min(phrases.size(),24),3);
+    }
+    private void highlight(TextView view,String before,String after) {
+        if(before.equals(after))return;
+        SpannableString label=new SpannableString(after);
+        int left=0,last=after.length();
+        if(before.length()!=last){
+            while(left<Math.min(last,before.length())&&before.charAt(left)==after.charAt(left))left++;
+            while(last>left && last+before.length()-after.length()>left &&
+                    before.charAt(last+before.length()-after.length()-1)==after.charAt(last-1))last--;
+        }
+        for(int i=left;i<last;i++){
+            if(before.length()==after.length() && before.charAt(i)==after.charAt(i))continue;
+            label.setSpan(new android.text.style.ForegroundColorSpan(accent),i,i+1,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            label.setSpan(new android.text.style.StyleSpan(Typeface.BOLD),i,i+1,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        view.setText(label);
+    }
+    private void selectPage(LinearLayout bar,int first) {
+        for(int i=0;i<bar.getChildCount();i++){
+            TextView page=(TextView)bar.getChildAt(i);
+            boolean active=first/5==i;
+            page.setSelected(active);
+            page.setTextColor(active?actionInk:ink);
+            page.setTypeface(active?Typeface.DEFAULT_BOLD:Typeface.DEFAULT);
+        }
+    }
+    private void sentences(ScrollView sv,LinearLayout lines){
+        final LinearLayout bar=jumps;
+        String first=choices.get(0).text;
+        int height=keyHeight*4/5;
+        for(int i=0;i<choices.size();i++){
+            Decoder.Word w=choices.get(i);
+            // Allow wrapping at narrow widths and larger system font scales.
+            int rows=Math.max(1,(w.text.length()+19)/20);
+            LinearLayout line=row(lines,height*rows);
+            if(i%5==0 && i<20){
+                int start=i+1;
+                TextView page=key(bar,start+"–"+Math.min(start+4,choices.size()),1,14,mint,()->{
+                    sv.scrollTo(0,line.getTop());selectPage(bar,start-1);
+                });
+                StateListDrawable selector=new StateListDrawable();
+                selector.addState(new int[]{android.R.attr.state_selected},
+                        new InsetDrawable(fill(actionKey,8),dp(2),dp(3),dp(2),dp(3)));
+                selector.addState(new int[]{},page.getBackground());page.setBackground(selector);
+                page.setContentDescription("跳到第 "+start+" 条候选");
+            }
+            TextView choice=key(line,w.text,6,18,normal,()->choose(w,true));
+            choice.setMaxLines(rows*2);
+            choice.setContentDescription("第 "+(i+1)+" 条候选 "+w.text);
+            if(i<20 && w.text.length()>=4 && w.used==code.length())highlight(choice,first,w.text);
+            enablePin(choice,w);
+            if(!secret && (incognito || !w.text.equals(pins.getString(pinKey(),""))) &&
+                    WordEditor.supports(code,w) && correction==null && code.indexOf('\'')<0){
+                TextView edit=key(line,"改",1,15,mint,()->editCandidate(w));
+                edit.setContentDescription("修改第 "+(i+1)+" 条候选 "+w.text);
+            }
+        }
+        selectPage(bar,0);
+        sv.setOnScrollChangeListener((v,x,y,oldX,oldY)->{
+            int firstVisible=0;
+            while(firstVisible<lines.getChildCount() && lines.getChildAt(firstVisible).getBottom()<=y)
+                firstVisible++;
+            selectPage(bar,firstVisible);
+        });
+    }
+
     private void expandedKeys(){
         boolean manual=repairs!=null&&editing!=null;
 
@@ -966,6 +1075,13 @@ public class YuyanIME extends InputMethodService {
             sv.setVerticalScrollBarEnabled(true);
             if(manual && editing.selected>=0){replacements(lines);return;}
             if(manual && (editing.changed()||repairs.isEmpty())){
+                if(editing.changed()){
+                    WordEditor draft=editing;
+                    LinearLayout confirm=row(lines,keyHeight);
+                    TextView preview=key(confirm,draft.text(),4,18,normal,()->{});
+                    preview.setMaxLines(2);preview.setClickable(false);
+                    key(confirm,"上屏",1,16,actionKey,()->commitDraft(draft));
+                }
                 LinearLayout hint=row(lines,keyHeight);
                 TextView next=key(hint,"点上面的字，换成其他候选",1,15,bg,()->{});
                 next.setClickable(false);
@@ -987,6 +1103,7 @@ public class YuyanIME extends InputMethodService {
             }
             return;
         }
+        if(jumps!=null){jumps.removeAllViews();sentences(sv,lines);return;}
         int n=choices.size();
         for(int first=0;first<n;){
             int count=0,units=0;

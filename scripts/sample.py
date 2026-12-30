@@ -16,7 +16,7 @@ SOURCE="https://downloads.tatoeba.org/exports/per_language/cmn/cmn_sentences_det
 def digest(s):
     return hashlib.sha256(s.encode("utf8")).hexdigest()
 
-def generate(freeze,extra=False,release=False,validation=False,long_sentences=False,long_check=False):
+def generate(freeze,extra=False,release=False,validation=False,long_sentences=False,long_check=False,recall=False,messages=False):
     CACHE.mkdir(parents=True,exist_ok=True)
     OUT.mkdir(parents=True,exist_ok=True)
     fetch(next(x for x in FILES if x.endswith("/8105.dict.yaml")))
@@ -26,14 +26,14 @@ def generate(freeze,extra=False,release=False,validation=False,long_sentences=Fa
         if len(char)==1 and weight>0 and re.fullmatch("[a-z]+",pinyin):
             sounds[char].add(pinyin)
             weights[char][pinyin]=weight
-    if long_check:
+    if long_check or recall or messages:
         # A distinct task with frequent polyphones. Project dictionary
         # weights are a proxy, not a human annotation of the whole sentence.
         for char,values in weights.items():
             main=max(values,key=values.get)
             if values[main]*100>=98*sum(values.values()):
                 sounds[char]={main}
-        long_sentences=True
+        long_sentences=not messages
     path=CACHE/SOURCE.rsplit("/",1)[-1]
     if not path.exists():
         with urllib.request.urlopen(SOURCE,timeout=70) as response:
@@ -51,12 +51,15 @@ def generate(freeze,extra=False,release=False,validation=False,long_sentences=Fa
     if validation:name="tatoeba-014"
     if long_sentences:name="tatoeba-long"
     if long_check:name="tatoeba-long-check"
+    if recall:name="tatoeba-recall"
+    if messages:name="tatoeba-messages"
     ids=ROOT/"tests"/(name+".ids")
     count=400 if long_sentences else 1000 if release or validation else 500 if extra else 250
-    if long_check:count=1500
+    if long_check or recall:count=1500
+    if messages:count=1000
     if freeze:
         if ids.exists():raise FileExistsError("The evaluation set is already frozen.")
-        if extra or release or validation or long_sentences:
+        if extra or release or validation or long_sentences or messages:
             # Keep the test blind to previously evaluated text and spellings,
             # including collisions in the numeric layout.
             def digits(py):
@@ -67,6 +70,9 @@ def generate(freeze,extra=False,release=False,validation=False,long_sentences=Fa
                 previous=["tatoeba.ids","tatoeba-extra.ids","tatoeba-release.ids"]
             if long_sentences:previous.append("tatoeba-014.ids")
             if long_check:previous.append("tatoeba-long.ids")
+            if recall or messages:
+                previous=["tatoeba"+suffix+".ids" for suffix in
+                          ("","-extra","-release","-014","-long","-long-check")]
             for prior in previous:
                 for row in (ROOT/"tests"/prior).read_text(encoding="ascii").splitlines():
                     k,h=row.split()
@@ -78,10 +84,10 @@ def generate(freeze,extra=False,release=False,validation=False,long_sentences=Fa
                     if row and not row.startswith("#"):seen.add(digits(row.split("\t")[0].replace("'","")))
             selected=[]
             seed="yuyan-release-013/" if release else "yuyan-extra-v1/"
-            if validation or long_sentences:seed="yuyan-"+ids.stem+"/"
+            if validation or long_sentences or messages:seed="yuyan-"+ids.stem+"/"
             for k in sorted(pool,key=lambda n:digest(seed+str(n))):
                 if (len(pool[k][0])>10)!=long_sentences:continue
-                if (validation or long_sentences) and len(pool[k][1])>48:continue
+                if (validation or long_sentences or messages) and len(pool[k][1])>48:continue
                 key=digits(pool[k][1])
                 if key not in seen:
                     selected.append(k)
@@ -113,5 +119,7 @@ if __name__=="__main__":
     group.add_argument("--validation",action="store_true",help="Use the 1,000-sentence v0.1.4 validation set")
     group.add_argument("--long",action="store_true",help="Use the 400 sentences with 11–15 Han characters")
     group.add_argument("--long-check",action="store_true",help="Use 1,500 further long sentences with dominant readings")
+    group.add_argument("--recall",action="store_true",help="Use the 1,500 new long sentences for v0.1.5")
+    group.add_argument("--messages",action="store_true",help="Use the 1,000 new short sentences for v0.1.5")
     args=p.parse_args()
-    generate(args.freeze,args.extra,args.release_sample,args.validation,args.long,args.long_check)
+    generate(args.freeze,args.extra,args.release_sample,args.validation,args.long,args.long_check,args.recall,args.messages)

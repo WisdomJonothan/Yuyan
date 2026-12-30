@@ -192,10 +192,11 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     yuyan::Terminology _terms;
     yuyan::WordMemory _learned;
     yuyan::Revision _revision;
-    std::vector<yuyan::Candidate> _alternatives;
+    std::vector<yuyan::Candidate> _alternatives,_editRows;
     std::string _sound;
+    size_t _pageStart;
     unsigned _groups;
-    BOOL _learning,_pair,_confirmForget;
+    BOOL _learning,_pair,_prior,_fromPage,_confirmForget;
     std::string _previous;
     UIStackView *_strip,*_body;
     YYLandscape *_scene;
@@ -276,7 +277,8 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {
     [super traitCollectionDidChange:previous];
     if(_height && (previous.userInterfaceStyle!=self.traitCollection.userInterfaceStyle ||
-                   previous.accessibilityContrast!=self.traitCollection.accessibilityContrast))[self render];
+                   previous.accessibilityContrast!=self.traitCollection.accessibilityContrast ||
+                   previous.verticalSizeClass!=self.traitCollection.verticalSizeClass))[self render];
 }
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
@@ -330,11 +332,13 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     if(data.length)_learned.restore(data.UTF8String);
 }
 - (void)clearRevision {
-    _revision.clear();_alternatives.clear();_sound.clear();_pair=NO;
+    _revision.clear();_alternatives.clear();_editRows.clear();_sound.clear();
+    _pair=_prior=_fromPage=NO;
     if(_page==YYRevise)_page=YYType;
 }
 - (void)reset {
     [self clearRevision];
+    _pageStart=0;
     _draft.clear(); _previous.clear(); _choices.clear(); _sounds.clear();
     if(_decoder)_decoder->clearPath();
     if(_page==YYExpand)_page=YYType;
@@ -368,6 +372,7 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     if([act isEqualToString:@"more"])b.accessibilityLabel=_page==YYExpand?@"收起候选":@"展开候选";
     if([act isEqualToString:@"revise"])b.accessibilityHint=@"选择一个字，可更换同音字、相邻词或九键读音";
     if([act isEqualToString:@"revised"])b.accessibilityHint=@"保留修改并回到候选，尚未上屏";
+    if([act isEqualToString:@"sendEdit"])b.accessibilityHint=@"把当前修改后的整句输入到正文";
     if([act isEqualToString:@"globe"]) {
         [b setImage:[UIImage systemImageNamed:@"globe"] forState:UIControlStateNormal];
         b.tintColor=rgb(c.ink);b.accessibilityLabel=@"切换输入法";
@@ -470,10 +475,52 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
         [self renderStrip];
     }
 }
+- (BOOL)paged {
+    return _page==YYExpand && _draft.code.size()>=11 && !_choices.empty();
+}
+- (void)sentenceRows {
+    yuyan::SentencePage page(_choices.size(),_pageStart,self.traitCollection.verticalSizeClass==UIUserInterfaceSizeClassCompact);
+    auto palette=colors(_skin,self.traitCollection);
+    for(size_t i=page.start;i<page.end;++i){
+        const auto &item=_choices[i];
+        BOOL complete=item.used==_draft.code.size();
+        UIStackView *r=[self row];r.distribution=UIStackViewDistributionFill;
+        NSString *prefix=[NSString stringWithFormat:@" %zu  %@",i+1,complete?@"":@"首段 · "];
+        NSString *title=[prefix stringByAppendingString:stringOf(item.text)];
+        // Allow two lines on a narrow phone, including the rank and edit key.
+        CGFloat available=MAX(320,self.view.bounds.size.width)-64;
+        CGFloat size=title.length*16<=available?16:std::clamp(floor(2*available/title.length),9.,13.);
+        UIButton *pick=[self button:title action:[NSString stringWithFormat:@"pick:%zu",i] size:size kind:0];
+        pick.accessibilityLabel=title;
+        pick.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;
+        pick.titleLabel.numberOfLines=2;pick.titleLabel.lineBreakMode=NSLineBreakByCharWrapping;
+        if(i && complete && _choices[0].used==item.used){
+            NSMutableAttributedString *label=[[NSMutableAttributedString alloc] initWithString:title
+                attributes:@{NSForegroundColorAttributeName:rgb(palette.ink),NSFontAttributeName:pick.titleLabel.font}];
+            for(size_t pos:yuyan::changedCharacters(_choices.front().text,item.text)){
+                [label addAttributes:@{NSForegroundColorAttributeName:rgb(palette.accentInk),
+                                       NSBackgroundColorAttributeName:rgb(palette.accent),
+                                       NSFontAttributeName:[UIFont systemFontOfSize:size weight:UIFontWeightSemibold]}
+                               range:NSMakeRange(prefix.length+pos,1)];
+            }
+            [pick setAttributedTitle:label forState:UIControlStateNormal];
+        }
+        [r addArrangedSubview:pick];
+        if(yuyan::Revision::available(_draft.code,_draft.locked,item)){
+            UIButton *edit=[self button:@"改" action:[NSString stringWithFormat:@"edit:%zu",i] size:16 kind:1];
+            edit.accessibilityLabel=[NSString stringWithFormat:@"修改第 %zu 个候选",i+1];
+            [edit.widthAnchor constraintEqualToConstant:44].active=YES;
+            [r addArrangedSubview:edit];
+        }
+    }
+    for(size_t i=page.end-page.start;i<page.step;++i)[_body addArrangedSubview:[UIView new]];
+}
 - (void)renderKeys {
     [self stopDelete];clearStack(_body);
     if(_page==YYType) {
         if(!_latin && _nine)[self keypad];else [self letters];
+    }else if([self paged]){
+        [self sentenceRows];return;
     }else if(_page==YYExpand || _page==YYRevise) {
         BOOL editing=_page==YYRevise;
         if(editing && _alternatives.empty()){
@@ -610,9 +657,24 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     UIButton *b=[self button:label action:act size:size kind:primary?2:3];
     BOOL compact=_capImages && _page==YYType && _draft.code.empty();
     CGFloat width=[label sizeWithAttributes:@{NSFontAttributeName:b.titleLabel.font}].width+(compact?9:20);
-    [b.widthAnchor constraintEqualToConstant:MAX(compact?36:40,ceil(width))].active=YES;
+    CGFloat target=[act hasPrefix:@"char:"]?35:MAX(compact?36:40,ceil(width));
+    [b.widthAnchor constraintEqualToConstant:target].active=YES;
     [line addArrangedSubview:b];
     return b;
+}
+- (void)pageControls {
+    UIStackView *line=[self scrollRow:39];
+    yuyan::SentencePage page(_choices.size(),_pageStart,self.traitCollection.verticalSizeClass==UIUserInterfaceSizeClassCompact);
+    _pageStart=page.start;
+    [self chip:line text:@"⌃" action:@"more" primary:NO size:18];
+    UIButton *prev=[self chip:line text:@"上页" action:[NSString stringWithFormat:@"page:%zu",page.previous()] primary:NO size:14];
+    prev.enabled=page.start!=0;
+    NSString *label=[NSString stringWithFormat:@"%zu–%zu / %zu",page.start+1,page.end,page.total];
+    UIButton *home=[self chip:line text:label action:@"page:0" primary:YES size:14];
+    home.accessibilityHint=@"轻点返回候选首页";
+    UIButton *next=[self chip:line text:@"下页" action:[NSString stringWithFormat:@"page:%zu",page.next()] primary:NO size:14];
+    next.enabled=page.end<page.total;
+    [self chip:line text:@"原文" action:@"raw" primary:NO size:14];
 }
 - (NSString *)reading {
     // Keep the insertion point in view, even on a narrow phone. Tapping
@@ -638,8 +700,8 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     if(_page==YYExpand)[self chip:line text:@"" action:@"globe" primary:NO size:15];
     [self chip:line text:@"×" action:@"clear" primary:NO size:19];
     if(!_choices.empty() && yuyan::Revision::available(_draft.code,_draft.locked,_choices.front())){
-        [self chip:line text:@"纠错" action:@"revise" primary:_revision.changed() size:14];
-        if(_revision.changed())[self chip:line text:@"还原" action:@"original" primary:NO size:14];
+        [self chip:line text:@"纠错" action:@"revise" primary:_revision.pending() size:14];
+        if(_revision.pending())[self chip:line text:@"还原" action:@"original" primary:NO size:14];
     }
     _reading=[self chip:line text:[self reading] action:@"end" primary:NO size:14];
     if(!_draft.locked.empty()) {
@@ -657,30 +719,40 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     [self chip:tools text:@"" action:@"globe" primary:NO size:15];
     [self chip:tools text:@"还原" action:@"original" primary:NO size:15];
     if(_revision.canUndo())[self chip:tools text:@"撤销" action:@"undoEdit" primary:NO size:15];
-    [self chip:tools text:@"完成" action:@"revised" primary:YES size:15];
+    [self chip:tools text:@"完成" action:@"revised" primary:NO size:15];
+    [self chip:tools text:@"上屏" action:@"sendEdit" primary:YES size:15];
 
-    // Keep the selected character in view after every edit. Page by five
-    // on narrow screens without losing the position in a long sentence.
-    UIStackView *chars=[self scrollRow:38];
-    size_t focus=_revision.index(),first=focus/5*5,count=_revision.count();
-    if(first)[self chip:chars text:@"‹" action:[NSString stringWithFormat:@"char:%zu",first-1] primary:NO size:21];
-    for(size_t i=first;i<std::min(first+5,count);++i){
-        NSString *label=stringOf(_revision.preview().text.substr(i*3,3));
-        UIButton *b=[self chip:chars text:label action:[NSString stringWithFormat:@"char:%zu",i] primary:i==focus size:19];
-        b.accessibilityLabel=[NSString stringWithFormat:@"第 %zu 字，%@",i+1,label];
-        if(i==focus)b.accessibilityTraits|=UIAccessibilityTraitSelected;
+    // Two rows expose up to sixteen characters without paging in portrait.
+    size_t focus=_revision.index(),count=_revision.count();
+    size_t perRow=self.traitCollection.verticalSizeClass==UIUserInterfaceSizeClassCompact?12:8;
+    if(count>2*perRow)--perRow; // Leave space for navigation.
+    size_t first=focus/(2*perRow)*(2*perRow);
+    for(size_t row=0;row<2 && first+row*perRow<count;++row){
+        UIStackView *chars=[self scrollRow:37];
+        size_t begin=first+row*perRow,end=std::min(begin+perRow,count);
+        if(!row && first)[self chip:chars text:@"‹" action:[NSString stringWithFormat:@"char:%zu",first-1] primary:NO size:21];
+        for(size_t i=begin;i<end;++i){
+            NSString *label=stringOf(_revision.preview().text.substr(i*3,3));
+            UIButton *b=[self chip:chars text:label action:[NSString stringWithFormat:@"char:%zu",i] primary:i==focus size:19];
+            b.accessibilityLabel=[NSString stringWithFormat:@"第 %zu 字，%@",i+1,label];
+            if(i==focus)b.accessibilityTraits|=UIAccessibilityTraitSelected;
+        }
+        if(row && end<count)[self chip:chars text:@"›" action:[NSString stringWithFormat:@"char:%zu",end] primary:NO size:21];
     }
-    if(first+5<count)[self chip:chars text:@"›" action:[NSString stringWithFormat:@"char:%zu",first+5] primary:NO size:21];
     UIStackView *sounds=[self scrollRow:36];
-    if(count>1){
-        NSString *title=[@"换词 · " stringByAppendingString:stringOf(_revision.selected(true))];
-        [self chip:sounds text:title action:@"pair" primary:_pair size:14];
+    [self chip:sounds text:@"换字" action:@"single" primary:!_pair && _sound.empty() size:14];
+    if(focus){
+        NSString *title=[@"换 " stringByAppendingString:stringOf(_revision.selected(true,true))];
+        [self chip:sounds text:title action:@"prior" primary:_pair && _prior size:14];
     }
-    if(_sound.empty())_sound=_revision.reading();
-    for(const auto &s:_revision.sounds(*_decoder)){
+    if(focus+1<count){
+        NSString *title=[@"换 " stringByAppendingString:stringOf(_revision.selected(true))];
+        [self chip:sounds text:title action:@"pair" primary:_pair && !_prior size:14];
+    }
+    if(_nine)for(const auto &s:_revision.sounds(*_decoder)){
         [self chip:sounds text:stringOf(s) action:[@"sound:" stringByAppendingString:stringOf(s)] primary:!_pair && _sound==s size:15];
     }
-    _alternatives=_revision.options(*_decoder,_sound,_pair);
+    _alternatives=_revision.options(*_decoder,_sound,_pair,_prior,_editRows);
 }
 - (void)renderStrip {
     [self.view setNeedsLayout];
@@ -700,9 +772,10 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
             _revision.promote(_choices);
             _sounds=_decoder->tones(_draft.remaining());
             [self renderPreedit];
+            if([self paged]){[self pageControls];return;}
             UIStackView *line=[self scrollRow:39];
             if(!_choices.empty() || _page==YYExpand)[self chip:line text:_page==YYExpand?@"⌃":@"⌄" action:@"more" primary:NO size:18];
-            for(size_t i=0;i<std::min(size_t(18),_choices.size());++i) {
+            for(size_t i=0;i<std::min(size_t(20),_choices.size());++i) {
                 [self chip:line text:stringOf(_choices[i].text) action:[NSString stringWithFormat:@"pick:%zu",i] primary:i==0 size:19];
             }
             [self chip:line text:stringOf(_draft.code) action:@"raw" primary:NO size:15];
@@ -785,11 +858,11 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     // document change during insertion, and the same non-sensitive field.
     if(manual && _decoder && !_private && !_sensitive && !self.textDocumentProxy.isSecureTextEntry &&
        document && [document isEqualToString:self.textDocumentProxy.documentIdentifier.UUIDString]){
-        if(i>0 && w.used==input.size())_decoder->remember(input,w.text);
+        if((i>0 || _page==YYRevise) && w.used==input.size())_decoder->remember(input,w.text);
         if(_learned.record(input,w,_learning))
             [NSUserDefaults.standardUserDefaults setObject:stringOf(_learned.encode()) forKey:@"selectedWords"];
     }
-    if(_page==YYExpand){_page=YYType;[self render];}else [self renderStrip];
+    if(_page==YYExpand || _page==YYRevise){_page=YYType;[self render];}else [self renderStrip];
 }
 - (void)raw {
     NSString *s=stringOf(_draft.code);[self reset];[self insert:s associate:NO];[self render];
@@ -825,29 +898,47 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
 - (void)tap:(UIButton *)sender {
     NSString *key=sender.accessibilityIdentifier;
     if(![key isEqualToString:@"forget"])_confirmForget=NO;
-    if([key isEqualToString:@"revise"]){
-        if(!_decoder || _choices.empty())return;
-        if(!_revision.active() && !_revision.begin(_draft.code,_draft.locked,_choices.front()))return;
-        _page=YYRevise;_pair=NO;_sound.clear();[self render];return;
+    if([key hasPrefix:@"page:"]){
+        if(![self paged])return;
+        _pageStart=(size_t)[key substringFromIndex:5].integerValue;
+        // Flip within a fixed snapshot. No repeated search and no renumbering.
+        clearStack(_strip);[self renderPreedit];[self pageControls];[self renderKeys];return;
     }
-    if([key isEqualToString:@"original"]){[self clearRevision];[self render];return;}
+    if([key isEqualToString:@"revise"] || [key hasPrefix:@"edit:"]){
+        size_t i=[key hasPrefix:@"edit:"]?(size_t)[key substringFromIndex:5].integerValue:0;
+        if(!_decoder || i>=_choices.size())return;
+        if(!_revision.active() || _choices[i].text!=_revision.preview().text){
+            if(!_revision.begin(_draft.code,_draft.locked,_choices[i],i!=0))return;
+        }
+        _fromPage=_page==YYExpand;_editRows=_choices;
+        _page=YYRevise;_pair=_prior=NO;_sound.clear();[self render];return;
+    }
+    if([key isEqualToString:@"original"]){
+        BOOL expanded=_page==YYRevise && _fromPage;
+        [self clearRevision];if(expanded)_page=YYExpand;
+        [self render];return;
+    }
     if(_page==YYRevise){
+        if([key isEqualToString:@"sendEdit"]){
+            if(!_revision.matches(_draft.code,_draft.locked))return;
+            _choices={_revision.preview()};[self choose:0 tapped:YES];return;
+        }
         if([key isEqualToString:@"revised"]){
             _page=YYType;
-            if(!_revision.changed())[self clearRevision];
+            if(!_revision.pending())[self clearRevision];
         }else if([key hasPrefix:@"char:"]){
             _revision.select((size_t)[key substringFromIndex:5].integerValue);
         }else if([key isEqualToString:@"undoEdit"]){
             _revision.undo();
         }else if([key hasPrefix:@"swap:"]){
             size_t index=(size_t)[key substringFromIndex:5].integerValue;
-            if(index<_alternatives.size())_revision.replace(_alternatives[index],_pair);
-        }else if([key isEqualToString:@"pair"]){
-            _pair=!_pair;[self render];return;
+            if(index<_alternatives.size())_revision.replace(_alternatives[index],_pair,_prior);
+        }else if([key isEqualToString:@"pair"] || [key isEqualToString:@"prior"]){
+            _pair=YES;_prior=[key isEqualToString:@"prior"];_sound.clear();[self render];return;
         }else if([key hasPrefix:@"sound:"]){
-            _sound=[key substringFromIndex:6].UTF8String;_pair=NO;[self render];return;
+            _sound=[key substringFromIndex:6].UTF8String;_pair=_prior=NO;[self render];return;
         }
-        _pair=NO;_sound.clear();[self render];return;
+        _pair=_prior=NO;_sound.clear();[self render];return;
     }
     if([key hasPrefix:@"type:"]) {
         NSString *s=[key substringFromIndex:5];
@@ -863,7 +954,7 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     if([key hasPrefix:@"pick:"]){[self choose:(size_t)[key substringFromIndex:5].integerValue tapped:YES];return;}
     if([key hasPrefix:@"tone:"]){
         auto value=std::string([key substringFromIndex:5].UTF8String);
-        if(_draft.pin(value))[self render];return;
+        if(_draft.pin(value)){_pageStart=0;[self render];}return;
     }
     if([key hasPrefix:@"link:"]){[self insert:[key substringFromIndex:5] associate:YES];[self renderStrip];return;}
     if([key hasPrefix:@"literal:"]){[self accept];[self insert:[key substringFromIndex:8] associate:NO];[self renderStrip];return;}
@@ -881,12 +972,12 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     if([key isEqualToString:@"accept"]){[self accept];return;}
     if([key isEqualToString:@"raw"]){[self raw];return;}
     if([key isEqualToString:@"clear"]){[self reset];[self render];return;}
-    if([key isEqualToString:@"undoTone"]){_draft.undo();[self render];return;}
+    if([key isEqualToString:@"undoTone"]){_draft.undo();_pageStart=0;[self render];return;}
     if([key isEqualToString:@"end"]){_draft.cursor=_draft.code.size();[self updateCursor];return;}
     if([key isEqualToString:@"prevKey"] || [key isEqualToString:@"nextKey"]) {
         _draft.move([key isEqualToString:@"prevKey"]?-1:1);[self updateCursor];return;
     }
-    if([key isEqualToString:@"more"]){_page=_page==YYExpand?YYType:YYExpand;[self render];return;}
+    if([key isEqualToString:@"more"]){_pageStart=0;_page=_page==YYExpand?YYType:YYExpand;[self render];return;}
     if([key isEqualToString:@"split"]){
         if(_draft.code.empty()){[self insert:@"'" associate:NO];[self renderStrip];return;}
         // Split at the cursor if possible. No speculative Han character is

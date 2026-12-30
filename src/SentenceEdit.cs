@@ -95,7 +95,7 @@ internal sealed partial class Engine
         string sentence=edit.Choices[0].Text.Remove(editAt,word.Length).Insert(editAt,word);
         undo=edit;
         CancelCorrection();
-        Choices=Choices.Where(c=>c.Text!=sentence).ToList();
+        Choices=Choices.Where(c=>c.Text!=sentence && c.Index!=Choice.Variant).ToList();
         Choices.Insert(0,new Choice(sentence,Choice.Sentence));
         Source="已改"; Hint=""; HasMore=Choices.Count>PageSize;
     }

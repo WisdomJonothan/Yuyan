@@ -25,6 +25,10 @@ try {
     $files = @(Get-ChildItem src -Filter *.cs | ForEach-Object { $_.FullName }) + $Extra
     $options = @()
     if (!$Setup) {
+        if (!(Test-Path -LiteralPath "out\data\readings.tsv")) {
+            throw "Missing out\data\readings.tsv. Rebuild the Windows data using scripts/data.py."
+        }
+        $options += "/resource:out\data\readings.tsv,Yuyan.Readings.tsv"
         $options += "/resource:data\terms.tsv,Yuyan.Terms.tsv"
         $options += "/resource:data\pairs.bin,Yuyan.Pairs.bin"
         $options += "/resource:data\triples.bin,Yuyan.Triples.bin"

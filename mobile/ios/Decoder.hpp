@@ -184,14 +184,7 @@ class Decoder {
         if(word.size()>=6)s+=triple(last,hanAt(word,0),hanAt(word,3));
         return s;
     }
-    uint32_t frequency(View a,View b) const {
-        uint64_t packed=0;
-        for(auto s : {a,b}) {
-            if(s.size()%3) return 0;
-            for(size_t i=0;i<s.size();i+=3) {
-                packed=(packed<<16)|hanAt(s,i);
-            }
-        }
+    uint32_t frequency(uint64_t packed) const {
         size_t count=pairs.size()/12,lo=0,hi=count;
         while(lo<hi) {
             size_t mid=(lo+hi)/2;
@@ -200,6 +193,100 @@ class Decoder {
             if(key<packed) lo=mid+1; else hi=mid;
         }
         return 0;
+    }
+    uint32_t frequency(View a,View b) const {
+        uint64_t packed=0;
+        for(auto s : {a,b}) {
+            if(s.size()%3) return 0;
+            for(size_t i=0;i<s.size();i+=3) {
+                packed=(packed<<16)|hanAt(s,i);
+            }
+        }
+        return frequency(packed);
+    }
+    double evidence(uint16_t a,uint16_t b,uint16_t c) const {
+        auto f=c==2?0:frequency((uint64_t(b)<<16)|c);
+        return pair(b,c)+triple(a,b,c)+(f?.8+.4*std::log1p(f/1200.):0.);
+    }
+    static uint16_t unit(View text,int i) {
+        return i<0?uint16_t(i+2):size_t(i)>=text.size()/3?2:hanAt(text,3*i);
+    }
+    // Compare long digit candidates as whole sentences independently of
+    // the word boundaries used during the search.
+    void rescore(Candidate &w) const {
+        int n=int(w.text.size()/3);
+        w.score-=n;
+        for(int i=0;i<=n;++i){
+            auto a=unit(w.text,i-2),b=unit(w.text,i-1),c=unit(w.text,i);
+            w.score+=.2*pair(b,c)+.1*triple(a,b,c);
+            if(i==n)break;
+            uint64_t last=(uint64_t(b)<<16)|c;
+            if(i>=1)w.score+=.06*std::log1p(frequency(last)/1000.);
+            if(i>=2)w.score+=.10*std::log1p(frequency((uint64_t(a)<<32)|last)/1000.);
+        }
+    }
+    // Revisit one or two syllables of the leading sentence using both
+    // neighbours. A replacement changes only its own and the next two
+    // transitions. Key offsets exclude apostrophes in the spelling.
+    void recover(View code,Column &out,std::unordered_set<Text> &unique) {
+        constexpr size_t preserve=7,alternates=10;
+        if(out.size()<preserve)return;
+        const auto &best=out.front();
+        const Text &text=best.text;
+        const int n=int(text.size()/3);
+        if(best.shortCode || best.used!=code.size() || n<4 || size_t(n)>code.size())return;
+        std::array<size_t,49> offsets{};
+        View parts=best.spelling;
+        for(int i=0;i<n;++i){
+            auto syllable=field(parts,'\'');
+            if(syllable.empty())return;
+            offsets[i+1]=offsets[i]+syllable.size();
+        }
+        if(!parts.empty() || offsets[n]!=code.size() || best.spelling.size()!=code.size()+n-1)return;
+        std::unordered_set<Text> seen;
+        for(size_t i=0;i<preserve;++i)seen.insert(out[i].text);
+        std::array<double,50> prefix{};
+        for(int i=0;i<=n;++i)prefix[i+1]=prefix[i]+evidence(unit(text,i-2),unit(text,i-1),unit(text,i));
+        Column extra;
+        extra.reserve(alternates+1);
+        for(int i=0;i<n;++i){
+            auto a=unit(text,i-2),b=unit(text,i-1);
+            for(int count=1;count<=2 && i+count<=n;++count){
+                size_t start=offsets[i],end=offsets[i+count];
+                auto c=unit(text,i+count),d=unit(text,i+count+1);
+                double base=prefix[std::min(n+1,i+count+2)]-prefix[i];
+                int rank=0;
+                for(const auto &w:exact(code.substr(start,end-start))){
+                    if(w.shortCode || w.text.size()!=3*size_t(count))continue;
+                    if(++rank>14)break;
+                    auto x=hanAt(w.text,0),y=hanAt(w.text,w.text.size()-3);
+                    if(x==unit(text,i) || (count==2 && y==unit(text,i+1)))continue;
+                    double score=evidence(a,b,x)+(count==1?evidence(b,x,c):evidence(b,x,y)+evidence(x,y,c))
+                                 +(c==2?0:evidence(y,c,d))-base-1.4*std::log(rank)-.4*count;
+                    if(extra.size()>=alternates && score<extra.back().score)continue;
+                    Text value=text;
+                    value.replace(3*i,3*count,w.text);
+                    if(!seen.insert(value).second)continue;
+                    Text py=best.spelling;
+                    py.replace(start+i,end-start+count-1,w.spelling);
+                    retain(extra,{std::move(value),std::move(py),code.size(),score,false},alternates);
+                }
+            }
+        }
+        // Alternate with the existing list below rank seven. An alternative
+        // already higher in the list stays there without taking a slot.
+        size_t pos=preserve;
+        for(auto &w:extra){
+            if(pos>out.size())break;
+            auto old=std::find_if(out.begin()+preserve,out.end(),[&](const auto &v){return v.text==w.text;});
+            if(old<out.begin()+pos)continue;
+            if(old!=out.end())out.erase(old);
+            w.score=out[pos-1].score;
+            unique.insert(w.text);
+            out.insert(out.begin()+pos,std::move(w));
+            pos+=2;
+        }
+        if(out.size()>32)out.resize(32);
     }
     double join(View previous,View word) const {
         if(previous.empty() || word.size()>6) return 0;
@@ -355,8 +442,8 @@ public:
         if(!len || len>48) return {};
         if(cache.size()>512)cache.clear();
         const bool nine=code.front()>='2' && code.front()<='9';
-        const size_t width=nine?8:6;
         const bool sentence=!language.empty() && len>=contextMin;
+        const size_t width=sentence?(nine?12:10):(nine?8:6);
         const bool longNine=sentence && nine && len>=longNineMin;
         Locks locks(filter);
         if(!prefix(code,nine?digits(locks.letters):locks.letters) || locks.letters.empty()){
@@ -398,8 +485,10 @@ public:
                 for(const auto &word:items) {
                     if(!locks.accepts(word,start))continue;
                     if(start && word.shortCode)continue;
-                    if(start && ++seen>6)break;
+                    if(start && ++seen>(sentence?12:6))break;
+                    int tried=0;
                     for(const auto &left:chart[start]){
+                        if(seen>6 && ++tried>2)break;
                         double score=left.score+word.score;
                         // Avoid over-segmenting ambiguous keys into many
                         // short syllables. The word pool contains BMP Han only.
@@ -410,10 +499,15 @@ public:
                         if(sentence && !word.shortCode)
                             score+=fluency(left.text,word.text)+phraseFit(left.text,word.text);
                         if(start && left.shortCode)score-=4;
+                        // The last column becomes an interior column on the
+                        // next keypress. Prune both equally, but retain all
+                        // terminal paths for this input's final ranking.
+                        bool prune=sentence && column.size()==width && score<column.back().score-2;
+                        if(prune && end<len)continue;
                         Candidate path{left.text+word.text,start?left.spelling+"'"+word.spelling:word.spelling,
                                        end,score,left.shortCode||word.shortCode};
                         if(end!=len){retain(column,std::move(path),width);continue;}
-                        retain(column,path,width);
+                        if(!prune)retain(column,path,width);
                         // These are preferences for the current endpoint
                         // only. They must not leak into a longer preedit.
                         if(!path.shortCode && endsInParticle(path.text))path.score+=2.;
@@ -475,6 +569,12 @@ public:
         std::unordered_set<Text> unique;
         std::vector<Candidate> result;
         for(auto &w:full)if(result.size()<32 && unique.insert(w.text).second)result.push_back(w);
+        if(longNine && filter.empty() && (!personal || keep==recent.end())){
+            auto end=result.begin();
+            while(end!=result.end() && !end->shortCode)rescore(*end++);
+            std::stable_sort(result.begin(),end,better);
+        }
+        if(sentence && filter.empty())recover(code,result,unique);
         auto ext=symbols.find(code);
         if(ext!=symbols.end() && filter.empty()) {
             size_t i=std::min(size_t(2),result.size());

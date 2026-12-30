@@ -538,6 +538,7 @@ internal sealed class Dashboard : Form
         string[][] rows={
             new[]{"切换输入法","Win + 空格选择语燕。轻按 Shift 切换中英文。"},
             new[]{"选词与编辑","空格或 1–5 选词，右击置顶。← → 改拼音，- = 翻页。"},
+            new[]{"整句候选","下划线标出改动。首页按减号可切换回原顺序。"},
             new[]{"整句改字","点拼音或按 ↑，← → 移动，选字后按空格。退格撤销。"},
             new[]{"原文与取消","回车上屏原文。Esc 取消。用单引号分音，如 xi'an。"},
             new[]{"模型建议","Tab 仅在有建议时采纳。隐私模式暂停模型和记忆。"},
@@ -548,11 +549,11 @@ internal sealed class Dashboard : Form
         };
         if(Program.PracticeOnly){
             rows[0]=new[]{"试用范围","仅在「输入体验」试打。轻按 Shift 切换中英文。"};
-            rows[8]=new[]{"单独保存","试用版设置保存在 %LOCALAPPDATA%\\YuyanPreview。"};
+            rows[9]=new[]{"单独保存","试用版设置保存在 %LOCALAPPDATA%\\YuyanPreview。"};
         }
         for(int i=0;i<rows.Length;i++){
-            L(rows[i][0],15,7+i*36,120,36,14,true,Style.Teal,box);
-            L(rows[i][1],137,7+i*36,469,36,13,false,Style.Ink,box);
+            L(rows[i][0],15,9+i*32,120,32,14,true,Style.Teal,box);
+            L(rows[i][1],137,9+i*32,469,32,13,false,Style.Ink,box);
         }
         Btn("GitHub 项目",31,466,148,40,()=>Open("https://github.com/WisdomJonothan/Yuyan"));
         Btn("反馈问题",193,466,133,40,()=>Open("https://github.com/WisdomJonothan/Yuyan/issues"));

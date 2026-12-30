@@ -113,7 +113,7 @@ def package():
     files={name:IOS/name for name in PROJECT}
     files.update({"Resources/"+name:RES/name for name in ASSETS})
     files["README.md"]=ROOT/"docs/ios.md"
-    dest=ROOT/"artifacts/Yuyan-0.1.4-iOS-Source.zip"
+    dest=ROOT/"artifacts/Yuyan-0.1.5-iOS-Source.zip"
     dest.parent.mkdir(exist_ok=True)
     with ZipFile(dest,"w") as z:
         for name,path in files.items():

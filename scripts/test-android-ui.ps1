@@ -1,16 +1,21 @@
 [CmdletBinding()]
 param(
     [string]$Qa,
-    [string]$Apk="artifacts\Yuyan-0.1.4-Android-debug.apk",
+    [string]$Apk="artifacts\Yuyan-0.1.5-Android-debug.apk",
     [switch]$Replay,
+    [switch]$Daily,
     [string]$Legacy
 )
 # For -Replay -Legacy pass the root of a v0.1.3 checkout or source archive.
+# For -Daily -Legacy, use v0.1.4. Without -Legacy, use the current source.
 # Only its Java sources are read. Both APKs and all build outputs stay external.
+if($Replay -and $Daily){throw "Use one replay mode at a time"}
 if($Legacy){
-    if(!$Replay){throw "-Legacy requires -Replay"}
+    if(!$Replay -and !$Daily){throw "-Legacy requires -Replay or -Daily"}
     $Legacy=(Resolve-Path -LiteralPath $Legacy).Path
-    if(!$PSBoundParameters.ContainsKey("Apk")){$Apk="artifacts\Yuyan-0.1.3-Android.apk"}
+    if(!$PSBoundParameters.ContainsKey("Apk")){
+        $Apk=if($Daily){"artifacts\Yuyan-0.1.4-Android.apk"}else{"artifacts\Yuyan-0.1.3-Android.apk"}
+    }
 }
 $ErrorActionPreference="Stop"
 Push-Location (Split-Path $PSScriptRoot -Parent)
@@ -31,11 +36,12 @@ try{
             [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry("classes.jar"),"$Qa\lib\$($file.BaseName).jar",$true)
         }finally{$archive.Dispose()}
     }
-    $test=if($Replay){"TouchReplay"}else{"KeyboardUiTest"}
+    $test=if($Daily){"DailyReplay"}elseif($Replay){"TouchReplay"}else{"KeyboardUiTest"}
     $root=if($Legacy){Join-Path $Legacy "mobile\android\src"}else{"mobile\android\src"}
-    $classes=if($Legacy){"$Qa\replay-old"}elseif($Replay){"$Qa\replay-current"}else{"$Qa\classes"}
+    $classes=if($Daily -and $Legacy){"$Qa\daily-old"}elseif($Daily){"$Qa\daily-current"}elseif($Legacy){"$Qa\replay-old"}elseif($Replay){"$Qa\replay-current"}else{"$Qa\classes"}
     New-Item -ItemType Directory -Path $classes -Force|Out-Null
-    $src=Get-ChildItem -LiteralPath $root -Recurse -Filter '*.java' | ForEach-Object {$_.FullName}
+    $src=@(Get-ChildItem -LiteralPath $root -Recurse -Filter '*.java' | ForEach-Object {$_.FullName})
+    if($Daily -or $Replay){$src+="mobile\tests\ReplayKeyboard.java"}
     & $javac "-J-Duser.language=en" --release 11 -encoding UTF-8 -cp "$android;$Qa\lib\*" -d $classes @src "mobile\tests\$test.java"
     if($LASTEXITCODE){throw "UI test compilation failed"}
     $props=@("-Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2","-Duser.language=en","-Dfile.encoding=UTF-8","-Dapk=$Apk")

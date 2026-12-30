@@ -474,7 +474,88 @@ public final class Decoder {
         initials.put(key,hints);return hints;
     }
 
-    private static final int RIGHT_WORDS=6;
+    private static final int RIGHT_WORDS=6, SENTENCE_WORDS=12;
+    // A path can disappear long before the word that would disambiguate
+    // it. Reopen each aligned one/two-character span in the winning path
+    // once. Replacing it only affects the next two transitions. These
+    // alternatives have to consume exactly the original keystrokes.
+    private double evidence(char a,char b,char c) {
+        int frequency=c==2?0:weight(""+b+c);
+        double lexical=frequency>0?.8+.40*Math.log1p(frequency/1200.0):0;
+        return pair(b,c)+triple(a,b,c)+lexical;
+    }
+    private static char unit(String value,int i){
+        return i<0?(char)(i+2):i>=value.length()?2:value.charAt(i);
+    }
+    // On a long ambiguous digit sequence, compare the best whole readings
+    // independent of how the decoder split them into dictionary entries.
+    private Word rescore(Word w){
+        if(w.abbreviated)return w;
+        String s=w.text;
+        double score=w.score-s.length();
+        for(int i=0;i<=s.length();i++){
+            char a=unit(s,i-2),b=unit(s,i-1),c=unit(s,i);
+            score+=.2*pair(b,c)+.1*triple(a,b,c);
+            if(i==s.length())break;
+            if(i>=1)score+=.06*Math.log1p(weight(s.substring(i-1,i+1))/1000.0);
+            if(i>=2)score+=.10*Math.log1p(weight(s.substring(i-2,i+1))/1000.0);
+        }
+        return new Word(s,w.spelling,score,w.used,false);
+    }
+    private static final int PRESERVE=7, ALTERNATES=10;
+    private void recover(String code,List<Word> out,Set<String> distinct) {
+        if(out.size()<PRESERVE)return;
+        Word best=out.get(0);
+        String text=best.text;
+        int n=text.length();
+        if(best.abbreviated||best.used!=code.length()||n<4)return;
+        String[] parts=best.spelling.split("'");
+        if(n!=parts.length)return;
+        ArrayList<Word> extra=new ArrayList<>();
+        Set<String> seen=new HashSet<>();
+        for(int i=0;i<PRESERVE;i++)seen.add(out.get(i).text);
+        double[] prefix=new double[n+2];
+        for(int i=0;i<=n;i++)prefix[i+1]=prefix[i]+evidence(unit(text,i-2),unit(text,i-1),unit(text,i));
+        for(int i=0,start=0;i<n;start+=parts[i++].length()){
+            int end=start;
+            char a=unit(text,i-2),b=unit(text,i-1);
+            for(int count=1;count<=2 && i+count<=n;count++){
+                end+=parts[i+count-1].length();
+                char c=unit(text,i+count),d=unit(text,i+count+1);
+                double base=prefix[Math.min(n+1,i+count+2)]-prefix[i];
+                int rank=0;
+                for(Word w:exact(code.substring(start,end))){
+                    String t=w.text;
+                    if(w.abbreviated||t.length()!=count)continue;
+                    if(++rank>14)break;
+                    char x=t.charAt(0),y=t.charAt(count-1);
+                    if(x==text.charAt(i)||(count==2&&y==text.charAt(i+1)))continue;
+                    double score=evidence(a,b,x)+(count==1?evidence(b,x,c):evidence(b,x,y)+evidence(x,y,c))
+                            +(c==2?0:evidence(y,c,d))-base-1.4*Math.log(rank)-.4*count;
+                    if(extra.size()>=ALTERNATES&&score<extra.get(ALTERNATES-1).score)continue;
+                    String value=text.substring(0,i)+t+text.substring(i+count);
+                    if(!seen.add(value))continue;
+                    String py=best.spelling.substring(0,start+i)+w.spelling+best.spelling.substring(end+i+count-1);
+                    keep(extra,new Word(value,py,score,code.length(),false),ALTERNATES);
+                }
+            }
+        }
+        // Alternate with the original candidates below the first seven.
+        // Never demote an existing result to insert a duplicate of itself.
+        int pos=PRESERVE;
+        for(Word w:extra) {
+            if(pos>out.size())break;
+            int old=PRESERVE;
+            while(old<out.size()&&!out.get(old).text.equals(w.text))old++;
+            if(old<pos)continue;
+            if(old<out.size())out.remove(old);
+            double score=out.get(pos-1).score;
+            out.add(pos,new Word(w.text,w.spelling,score,w.used,false));
+            distinct.add(w.text);
+            pos+=2;
+        }
+        if(out.size()>32)out.subList(32,out.size()).clear();
+    }
     private static final String FINAL_PARTICLES="吗吧呢啦呀嘛啊哦呗哇";
     private String pathCode="",pathSyllable="",pathPrevious="";
     private final List<List<Word>> chart=new ArrayList<>();
@@ -552,7 +633,7 @@ public final class Decoder {
         boolean correcting=readings.correction!=null;
         boolean sentence=language!=null && len>=CONTEXT_MIN;
         boolean longDigits=sentence&&nine&&len>=LONG_DIGITS;
-        int width=nine?8:6;
+        int width=sentence?(nine?12:10):(nine?8:6);
         Map<String,Word> completed=new HashMap<>();
         ArrayList<Word> full=new ArrayList<>(),partial=new ArrayList<>();
         // Give long prefixes a chance even when the first two digit keys
@@ -576,8 +657,11 @@ public final class Decoder {
                 for(Word word:matched) {
                     if(!readings.accepts(start,word))continue;
                     if(start!=0 && word.abbreviated)continue;
-                    if(start!=0 && ++seen>RIGHT_WORDS)break;
+                    if(start!=0 && ++seen>(sentence?SENTENCE_WORDS:RIGHT_WORDS))break;
+                    int tried=0;
                     for(Word left:lefts) {
+                        // Explore the lexical tail with just two strong prefixes.
+                        if(seen>RIGHT_WORDS&&++tried>2)break;
                         if(correcting && left.abbreviated && end>readings.correction.start)continue;
                         double score=left.score+word.score;
                         // For equal keystrokes, discourage over-segmentation
@@ -590,9 +674,11 @@ public final class Decoder {
                         score+=transition(left,previous,word.text);
                         if(sentence&&!word.abbreviated)score+=fluency(left.text,word.text)+phraseFit(left.text,word.text);
                         if(start>0 && left.abbreviated)score-=4;
+                        boolean prune=sentence&&column.size()==width&&score<column.get(width-1).score-2;
+                        if(prune&&end<len)continue;
                         String spelling=start==0?word.spelling:left.spelling+"'"+word.spelling;
                         Word w=new Word(left.text+word.text,spelling,score,end,word.abbreviated||left.abbreviated);
-                        keep(column,w,width);
+                        if(!prune)keep(column,w,width);
                         if(end==len){
                             // A sentence-final particle can disambiguate ma/na
                             // or ba/ca. Do not propagate it into future columns.
@@ -634,6 +720,18 @@ public final class Decoder {
         ArrayList<Word> out=new ArrayList<>();
         Set<String> distinct=new HashSet<>();
         for(Word w:full)if(distinct.add(w.text) && out.size()<32)out.add(w);
+        if(longDigits&&!correcting&&syllable.isEmpty()&&personal==null&&!out.isEmpty()
+                &&!out.get(0).abbreviated){
+            // Keep abbreviations in their existing positions. Their scores
+            // are not comparable to those of fully spelled sentences.
+            int n=0;
+            while(n<out.size()&&!out.get(n).abbreviated){
+                out.set(n,rescore(out.get(n)));
+                n++;
+            }
+            out.subList(0,n).sort((a,b)->Double.compare(b.score,a.score));
+        }
+        if(sentence&&!correcting&&syllable.isEmpty())recover(code,out,distinct);
         for(Word w:partial)if(distinct.add(w.text) && out.size()<48)out.add(w);
         return out;
     }

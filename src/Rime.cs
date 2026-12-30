@@ -204,6 +204,7 @@ internal sealed class Choice
 {
     internal const int Sentence = -2; // Complete, pronunciation-constrained local alternative.
     internal const int Term = -3;
+    internal const int Variant = -4;
     internal readonly string Text;
     // -1 is a local, explicitly configured phrase.
     internal readonly int Index;

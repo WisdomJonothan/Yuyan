@@ -151,7 +151,7 @@ public final class HomeActivity extends Activity {
         button(setup,"1   打开系统键盘设置",true,()->startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)));
         button(setup,"2   选择语燕拼音",false,this::inputPicker);
         LinearLayout test=card("试打一下");
-        text(test,"打 nihao 或九键 64426 选「你好」。滑动空格修改拼音。长句里有错字时，点「纠音」或「改字」，选中要换的字再挑候选。点「完成」检查整句，确认后再上屏。",14,QUIET,false,7);
+        text(test,"打 nihao 或九键 64426 选「你好」。滑动空格修改拼音。长句里有错字时，点「纠音」或「改字」，点错字，可换同音字、相邻词或调整分词。检查后点「上屏」，也可点「完成」暂存。展开长句可跳到后面的候选，点「改」直接修改那一句。",14,QUIET,false,7);
         EditText field=new EditText(this);field.setHint("在这里试打");field.setTextColor(INK);
         field.setHintTextColor(QUIET);field.setTextSize(18);field.setSaveEnabled(false);
         field.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);

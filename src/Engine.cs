@@ -49,6 +49,10 @@ internal sealed partial class Engine
     internal string Display(string text) => settings.Traditional ? Lexicon.Traditional(text) : text;
     private int version;
     private int syllables;
+    private List<Choice> otherOrder;
+    private string otherSource;
+    internal bool OriginalOrder { get; private set; }
+    internal bool CanSwitchOrder => otherOrder!=null && Page==0 && !Editing && Source!="已改";
     private static readonly Result Taken = new(true);
     private static readonly Result Passed = new(false);
 
@@ -59,6 +63,7 @@ internal sealed partial class Engine
         this.predictor = predictor;
         _=Collocations.Shared;
         _=Terms.Shared;
+        _=SentenceRecall.Shared;
         learned=new PersonalWords(personalFile);
         learned.Enable(settings.Learn);
         rime.Use(settings.Schema);
@@ -107,6 +112,7 @@ internal sealed partial class Engine
 
     internal void ClearCode()
     {
+        otherOrder=null; OriginalOrder=false;
         ClearCorrection();
         Raw = Preedit = Hint = Source = "";
         Choices = new List<Choice>();
@@ -128,6 +134,7 @@ internal sealed partial class Engine
 
     private void Build()
     {
+        otherOrder=null; OriginalOrder=false;
         ClearCorrection();
         Hint = Source = "";
         Page = Highlight = 0;
@@ -194,10 +201,18 @@ internal sealed partial class Engine
                     Choices.Insert(0, best);
                 }
                 if (Source=="" && settings.Sentence && !Private && settings.Scheme==0 &&
-                    Cursor==Raw.Length && Choices.Count>0 && parts.Length>=4 && parts.Length<=16 &&
+                    Cursor==Raw.Length && Choices.Count>0 && parts.Length>=4 && parts.Length<=24 &&
                     Choices[0].Text.Length==parts.Length && Choices[0].Text.All(Prediction.Han) &&
                     parts.All(s=>(s.Length>=2 || s is "a" or "e" or "o") && "aeiouvngr".Contains(s[s.Length-1])))
-                    SentenceEnd(parts);
+                {
+                    if(parts.Length<=16)SentenceEnd(parts);
+                    var expanded=SentenceRecall.Shared.Expand(parts,Choices,Source=="");
+                    if(expanded!=null)
+                    {
+                        otherOrder=Choices;otherSource=Source;Choices=expanded;
+                        if(Choices[0].Index==Choice.Variant)Source="整句";
+                    }
+                }
             }
             var extras = new List<string>();
             if (settings.English && Raw.Length>=2) extras.AddRange(lexicon.English(Raw).Take(2));
@@ -205,7 +220,11 @@ internal sealed partial class Engine
             int insert = Math.Min(Choices.Count, 2);
             foreach (string extra in extras.Distinct())
                 if (!Choices.Any(c=>c.Text==extra))
-                    Choices.Insert(Math.Min(insert++,Choices.Count),new Choice(extra,-1));
+                {
+                    var item=new Choice(extra,-1);
+                    if(otherOrder!=null)otherOrder.Insert(Math.Min(insert,otherOrder.Count),item);
+                    Choices.Insert(Math.Min(insert++,Choices.Count),item);
+                }
         }
         HasMore = Choices.Count > PageSize;
     }
@@ -565,6 +584,14 @@ internal sealed partial class Engine
                     return Taken;
                 case Keys.PageUp: case Keys.OemMinus:
                     if (Page > 0) MovePage(Page - 1);
+                    else if (CanSwitchOrder)
+                    {
+                        (Choices,otherOrder)=(otherOrder,Choices);
+                        (Source,otherSource)=(otherSource,Source);
+                        OriginalOrder=!OriginalOrder;
+                        Highlight=0;
+                        HasMore=Choices.Count>PageSize;
+                    }
                     return Taken;
                 case Keys.Up:
                     if (Highlight > 0) Highlight--;

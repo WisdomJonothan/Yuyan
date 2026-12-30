@@ -130,7 +130,19 @@ def prepare_schemas():
     (SCHEMA/"default.yaml").write_text(config,encoding="utf-8")
     return ["yuyan", *names]
 
+def readings():
+    # Keep exact single-syllable readings. The normal Rime candidate list
+    # also contains completions, which should not enter automatic rewrites.
+    sounds=defaultdict(dict)
+    for word,code,freq in entries("8105.dict.yaml"):
+        if re.fullmatch("[\u3400-\u9fff]",word) and re.fullmatch("[a-z]+",code):
+            sounds[code][word]=max(freq,sounds[code].get(word,0))
+    with (DATA/"readings.tsv").open("w",encoding="utf8",newline="\n") as out:
+        for code,words in sorted(sounds.items()):
+            print(code,"".join(sorted(words,key=words.get,reverse=True)[:32]),sep="\t",file=out)
+
 def extra_tables():
+    readings()
     alphabet = defaultdict(list)
     for filename in ["cn_en.txt","en_ext.dict.yaml","en.dict.yaml"]:
         for text,code,_ in entries(filename):

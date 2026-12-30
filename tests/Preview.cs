@@ -94,11 +94,16 @@ internal static class Preview
         e.SetCode("woxiangqubeijing"); Popup("long");
         e.SetCode("zzyljz");Popup("domain");
         e.SetCode("bangwodaibeikafei"); Popup("sentence");
+        e.Handle(Keys.OemMinus); Popup("sentence-original");
+        e.Handle(Keys.OemMinus);
         e.Click(Engine.EditPickBase+3); Popup("edit");
         int cup=e.Choices.FindIndex(c=>c.Text=="杯");
         if(cup<0)throw new Exception("replacement");
         for(int i=0;i<cup/Engine.PageSize;i++)e.Handle(Keys.PageDown);
         e.Click(cup%Engine.PageSize); Popup("corrected");
+        opts.CandidateSkin="orbit";
+        e.SetCode("womenxuyaozaitaolunyixia"); Popup("variants");
+        opts.CandidateSkin="light";
         e.SetCode("nihao"); Popup("hello");
         e.SetCode("huifu"); e.Handle(Keys.Left); Popup("cursor");
         opts.CandidateSkin="dark";

@@ -122,7 +122,101 @@ public final class KeyboardUiTest {
         digits("4268439426");press("纠音");render("correct-reading","高铁站");
         press("返回","×","26 键");
         spell("tahenhao");press("改字");render("edit-character","她");
+        press("返回","×");spell("jintianwanshanghuijiachifan");press("⌄");
+        render("compare-sentences","1–5");
+        press("⌃","×");spell("zhengming");press("改字");
+        render("change-word","证明 → 正名");
     }
+    @Test public void changeWordBoundaryAndKeepOtherWords()throws Exception{
+        Decoder model=(Decoder)field("model").get(ime);
+        for(boolean nine:new boolean[]{false,true}){
+            String code=nine?Decoder.digits("woxianqu"):"woxianqu";
+            Decoder.Word start=new Decoder.Word("我先去","wo'xian'qu",0,code.length(),false);
+            WordEditor draft=new WordEditor(code,"wo",start);
+            draft.selected=1;
+            WordEditor.Option split=null;
+            for(WordEditor.Option item:draft.choices(model).phrases)
+                if(item.preview.equals("我西安去"))split=item;
+            assertNotNull(split);draft.replace(split);
+            assertEquals("wo'xi'an'qu",draft.result().spelling);
+            assertEquals(code.length(),draft.result().used);
+            draft.selected=2;
+            WordEditor.Option merged=null;
+            for(WordEditor.Option item:draft.choices(model).phrases)
+                if(item.preview.equals(start.text))merged=item;
+            assertNotNull(merged);draft.replace(merged);
+            assertFalse(draft.changed());assertEquals(start.spelling,draft.result().spelling);
+            WordEditor locked=new WordEditor(code,"wo'xian",start);
+            locked.selected=1;
+            for(WordEditor.Option item:locked.choices(model).phrases){
+                assertNotEquals("我西安去",item.preview);
+                assertTrue(item.spelling.startsWith("wo'xian"));
+            }
+        }
+    }
+    @Test public void quickSubmitWaitsForEditorAndCanRetry(){
+        spell("zhengming");press("改字","证明 → 正名");
+        assertEquals("",ime.output.toString());
+        ime.reject=true;press("上屏");
+        assertEquals("",ime.output.toString());assertNotNull(find(keyboard,"上屏"));
+        ime.reject=false;press("上屏");assertEquals("正名",ime.output.toString());
+        assertNull(find(keyboard,"上屏"));
+    }
+    @Test public void revisedDraftCannotLeakIntoASecureEditor(){
+        spell("tahenhao");press("改字","她");
+        View stale=find(keyboard,"上屏");assertNotNull(stale);
+        input(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        assertTrue(stale.performClick());assertEquals("",ime.output.toString());
+        assertNull(find(keyboard,"上屏"));
+    }
+    private TextView described(View v,String prefix){
+        if(v instanceof TextView && String.valueOf(v.getContentDescription()).startsWith(prefix))return (TextView)v;
+        if(v instanceof ViewGroup){
+            ViewGroup root=(ViewGroup)v;
+            for(int i=0;i<root.getChildCount();i++){
+                TextView key=described(root.getChildAt(i),prefix);
+                if(key!=null)return key;
+            }
+        }
+        return null;
+    }
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(sdk={35},qualifiers="zh-rCN-w393dp-h844dp-port-xhdpi")
+    public void allTwentySentencesCanBeReadAndChosen()throws Exception{
+        press("九键");digits(Decoder.digits("jintianwanshanghuijiachifan"));press("⌄");
+        keyboard.measure(View.MeasureSpec.makeMeasureSpec(786,View.MeasureSpec.EXACTLY),
+                         View.MeasureSpec.makeMeasureSpec(1688,View.MeasureSpec.AT_MOST));
+        keyboard.layout(0,0,786,keyboard.getMeasuredHeight());
+        for(int i=1;i<=20;i++){
+            if(i%5==1)press(i+"–"+(i+4));
+            TextView item=described(keyboard,"第 "+i+" 条候选 ");
+            assertNotNull("candidate "+i,item);
+            assertTrue(item.isClickable());
+            assertNotNull(item.getLayout());
+            for(int line=0;line<item.getLineCount();line++)
+                assertEquals(0,item.getLayout().getEllipsisCount(line));
+            View row=(View)item.getParent(),list=(View)row.getParent(),viewport=(View)list.getParent();
+            assertTrue("start "+i,row.getTop()>=viewport.getScrollY());
+            assertTrue("end "+i,row.getBottom()<=viewport.getScrollY()+viewport.getHeight());
+        }
+        TextView last=described(keyboard,"第 20 条候选 ");
+        String expected=last.getText().toString();
+        assertTrue(last.performClick());assertEquals(expected,ime.output.toString());
+    }
+    @Test public void editTheSelectedRowRatherThanTheFirst()throws Exception{
+        spell("jintianwanshanghuijiachifan");press("⌄");
+        java.util.List<?> words=(java.util.List<?>)field("choices").get(ime);
+        Decoder.Word first=(Decoder.Word)words.get(0);
+        press(first.spelling.replace('\'',' '));
+        assertNotNull(find(keyboard,"1–5"));
+        TextView second=described(keyboard,"第 2 条候选 ");
+        String expected=second.getText().toString();
+        assertTrue(described(keyboard,"修改第 2 条候选 ").performClick());
+        for(int i=0;i<expected.length();i++)
+            assertNotNull(described(keyboard,"第"+(i+1)+"字 "+expected.charAt(i)+"，点按替换"));
+        press("返回");assertEquals("",ime.output.toString());
+    }
+
     private void digits(String value){
         String[] groups={"","","ABC","DEF","GHI","JKL","MNO","PQRS","TUV","WXYZ"};
         for(char n:value.toCharArray())press(n+"  "+groups[n-'0']);

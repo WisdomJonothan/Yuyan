@@ -16,6 +16,7 @@ internal sealed class CandidateWindow : Form
     private string title = "", hint = "", tag = "";
     private int active, over = -99, header, controls, tagWidth;
     private Rectangle illustration;
+    private Rectangle orderSwitch;
     private float scale = 1;
     private Font textFont, smallFont, titleFont;
     private Palette palette;
@@ -90,6 +91,7 @@ internal sealed class CandidateWindow : Form
         cells.Clear(); over=-99; active=frame.Highlight;
         syllables.Clear();
         illustration=Rectangle.Empty;
+        orderSwitch=Rectangle.Empty;
         title = Toast ? frame.Toast : frame.Title;
         hint = frame.Hint;
         bool list = !Toast && frame.Composing;
@@ -178,6 +180,11 @@ internal sealed class CandidateWindow : Form
         }
         if (hint.Length>0) w=Math.Max(w,Measure(hint,textFont)+D(57));
         w=Math.Min(w,available);
+        if(list && frame.OrderHint!="")
+        {
+            int span=Measure(frame.OrderHint,smallFont)+D(8);
+            orderSwitch=new Rectangle(w-controls-span-D(8),0,span,header);
+        }
         if (hint.Length>0)
         {
             int top=list ? h : margin;
@@ -228,6 +235,12 @@ internal sealed class CandidateWindow : Form
     private void Heading(Graphics g)
     {
         int left=D(12), right=Width-controls-tagWidth-D(8);
+        if(!orderSwitch.IsEmpty && over==-2)
+        {
+            var area=orderSwitch;
+            area.Inflate(0,-D(2));
+            Style.Fill(g,area,D(4),palette.Hover);
+        }
         if (over>=Engine.EditPickBase && over-Engine.EditPickBase<syllables.Count)
         {
             var area=syllables[over-Engine.EditPickBase];
@@ -300,11 +313,29 @@ internal sealed class CandidateWindow : Form
             TextRenderer.DrawText(g,cell.Text,textFont,
                 new Rectangle(r.X+Prefix,r.Y,r.Width-Prefix-D(2),r.Height),
                 selected ? palette.SelectedInk : palette.Ink,Style.Format);
+            // Keep whole sentences readable. Mark only the different
+            // characters, using the same font metrics as the candidate.
+            string head=options.CompareWith;
+            if(head!=null && cell.Text.Length==head.Length && cell.Text!=head)
+            {
+                int Measure(int length)=>length==0 ? 0 :
+                    TextRenderer.MeasureText(g,cell.Text.Substring(0,length),textFont,Size.Empty,
+                        TextFormatFlags.NoPadding|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix).Width;
+                using var ink=new Pen(selected ? palette.SelectedInk : palette.Accent,Math.Max(1,scale*1.4f));
+                int y=r.Bottom-D(4);
+                for(int i=0;i<head.Length;i++)
+                {
+                    if(head[i]==cell.Text[i])continue;
+                    int x=r.Left+Prefix+Measure(i),end=r.Left+Prefix+Measure(i+1);
+                    if(end<r.Right)g.DrawLine(ink,x+D(1),y,end-D(1),y);
+                }
+            }
         }
     }
 
     internal int Hit(Point pt)
     {
+        if(orderSwitch.Contains(pt))return -2;
         for (int i=0;i<syllables.Count;i++)
             if (syllables[i].Contains(pt))return Engine.EditPickBase+i;
         foreach(var cell in cells) if (cell.Area.Contains(pt)) return cell.Index;

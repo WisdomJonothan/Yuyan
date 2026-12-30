@@ -13,6 +13,7 @@ internal sealed class Lexicon
     private static string FileName(string name) => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data", name);
     private readonly ulong[] pairs;
     private readonly int[] frequency;
+    private readonly int[] pairStart=new int[65537];
     private readonly Dictionary<string, string[]> english = new(StringComparer.Ordinal);
     private readonly Lazy<string[]> components = new(() => File.ReadAllLines(FileName("components.tsv")));
     private readonly Dictionary<string,string[]> symbols = new();
@@ -23,6 +24,12 @@ internal sealed class Lexicon
         pairs=new ulong[count];frequency=new int[count];
         Buffer.BlockCopy(bytes,0,pairs,0,count*8);
         Buffer.BlockCopy(bytes,count*8,frequency,0,count*4);
+        int p=0;
+        for(int i=0;i<pairStart.Length;i++)
+        {
+            while(p<pairs.Length && (pairs[p]>>16)<(uint)i)p++;
+            pairStart[i]=p;
+        }
         foreach (var line in File.ReadLines(FileName("english.tsv")))
         {
             var cols=line.Split('\t');
@@ -57,6 +64,21 @@ internal sealed class Lexicon
     }
 
     internal bool Known(string value) => Count(value)>0;
+
+    internal int PairFrequency(char left,char right)
+    {
+        // Bigram lookups are frequent during sentence generation. Restrict
+        // the binary search to this first character's contiguous range.
+        int lo=pairStart[left],hi=pairStart[left+1]-1;
+        while(lo<=hi)
+        {
+            int index=(lo+hi)>>1;
+            char ch=(char)pairs[index];
+            if(ch==right)return frequency[index];
+            if(ch<right)lo=index+1;else hi=index-1;
+        }
+        return 0;
+    }
 
     private static readonly string[] Durations={"秒钟","分钟","小时","星期","个月","季度","世纪"};
     private static readonly string[] Later={"以后","稍后","回头","明天","后天","下次","一会","待会","过会","改天"};

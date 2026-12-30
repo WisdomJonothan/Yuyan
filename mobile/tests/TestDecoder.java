@@ -94,6 +94,32 @@ public class TestDecoder {
         }
         return Integer.MAX_VALUE;
     }
+    static void checkSentencePaths(Decoder d){
+        for(String py:new String[]{"mingtianwomengongsiweishenmekaihui",
+                "womenmingtianzaigongsimenkoujian","nizhidaowoxiangshuoshenmema"}){
+            for(String code:new String[]{py,Decoder.digits(py)}){
+                d.clearPath();
+                List<Decoder.Word> items=null;
+                for(int i=1;i<=code.length();i++)items=d.lookup(code.substring(0,i),"","");
+                String expected=signature(items);
+                d.clearPath();
+                ensure(expected.equals(signature(d.lookup(code,"",""))),"full/incremental sentence "+code);
+                Set<String> seen=new HashSet<>();
+                for(Decoder.Word word:items){
+                    ensure(seen.add(word.text),"duplicate recovery "+word.text);
+                    String letters=word.spelling.replace("'","");
+                    if(word.used==code.length()&&word.spelling.split("'").length==word.text.length()
+                            &&letters.length()>=code.length()){
+                        ensure((code.equals(py)?letters:Decoder.digits(letters)).equals(code),"unaligned recovery "+word.text);
+                    }
+                }
+                String locked=py.startsWith("ming")?"ming":py.startsWith("wo")?"wo":"ni";
+                for(Decoder.Word word:d.lookup(code,locked,""))
+                    ensure(word.spelling.startsWith(locked+"'")||word.spelling.equals(locked),"respect locked syllable");
+                ensure(expected.equals(signature(d.lookup(code,"",""))),"unlock sentence");
+            }
+        }
+    }
     static void checkCorrections(Decoder d) {
         d.forget();
         String code=Decoder.digits("zhongwuchishenme");
@@ -257,6 +283,7 @@ public class TestDecoder {
         checkSegmentation("62");
         checkLocks(d);
         checkEdits(d);
+        checkSentencePaths(d);
         checkCorrections(d);
         String crossing=Decoder.digits("womenmingtianzaigongsimenkoujian");
         for(int length:new int[]{10,11,23,24,25,24,23,11,10}){

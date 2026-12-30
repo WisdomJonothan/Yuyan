@@ -69,6 +69,66 @@ static void checkLearning(){
     m.clear();check(m.encode().empty(),"forget durable words");
     m.restore("mail\tprivate\nzz\t123\n");check(m.size()==0,"reject invalid stored rows");
 }
+static void checkSentencePages(){
+    for(bool compact:{false,true})for(size_t n:{1,3,5,9,20,21,32,48}){
+        size_t cursor=0,requested=0;
+        do{
+            SentencePage page(n,requested,compact);
+            check(page.start==cursor && page.start<page.end && page.end<=n,"valid candidate page");
+            for(size_t i=page.start;i<page.end;++i)check(i==cursor++,"all ranks reachable once");
+            if(page.end==n)check(page.next()==page.start,"last page");
+            else check(SentencePage(n,page.next(),compact).previous()==page.start,"page back");
+            requested=page.next();
+        }while(cursor<n);
+    }
+    SentencePage fourth(32,15,false);
+    check(fourth.start==15 && fourth.end==20,"rank 20 on fourth page");
+    check(changedCharacters("今天晴天","今天青天")==std::vector<size_t>{2},"highlight substitution");
+    check(changedCharacters("我去西安玩","我去先玩")==std::vector<size_t>{2},"preserve shared tail");
+    check(changedCharacters("我去先玩","我去西安玩")==std::vector<size_t>({2,3}),"highlight split");
+    check(changedCharacters("输入法","输入法").empty(),"no spurious differences");
+}
+static void checkLocalSuggestions(Decoder &d){
+    for(bool nine:{false,true}){
+        const Text letters="jintianxiannihaopengyou";
+        auto code=nine?Decoder::digits(letters):letters;
+        Candidate original{"今天西安你好朋友","jin'tian'xi'an'ni'hao'peng'you",code.size()};
+        // One alternate sentence has a different syllable boundary before
+        // the correction. It must supply the right span or be skipped.
+        std::vector<Candidate> anchors{
+            {"今添先米号捧友","jin'tian'xian'mi'hao'peng'you",code.size()},
+            {"尽添先泥号捧友","jin'tian'xian'ni'hao'peng'you",code.size()},
+            {"尽添细暗拟豪鹏邮","jin'tian'xi'an'ni'hao'peng'you",code.size()}};
+        Revision picked;
+        check(picked.begin(code,{},anchors[1],true),"open a later row");
+        std::vector<Candidate> candidates{original,anchors[1]};
+        picked.promote(candidates);
+        check(candidates.size()==2 && candidates[0].text==anchors[1].text &&
+              candidates[1].text==original.text,"finish keeps selected alternative");
+        Revision r;check(r.begin(code,{},original),"edit a long sentence");
+        const Text target=nine?"米":"泥";
+        r.select(4);
+        auto single=r.options(d,{},false,false,anchors);
+        check(!single.empty() && single[0].text==target && r.replace(single[0],false),"use same-code option");
+        check(r.preview().text=="今天西安"+target+"好朋友","keep neighbours after a single change");
+        r.undo();r.select(4);
+        auto right=r.options(d,{},true,false,anchors);
+        check(!right.empty() && right[0].text==target+"号" && r.replace(right[0],true),"replace right span");
+        check(r.preview().text=="今天西安"+target+"号朋友","right span only");
+        r.undo();r.select(4);
+        auto left=r.options(d,{},true,true,anchors);
+        check(!left.empty() && left[0].text=="暗拟" && r.replace(left[0],true,true),"replace left span");
+        check(r.preview().text=="今天西暗拟好朋友","left span only");
+        r.undo();check(!r.changed(),"restore original long sentence");
+        check(r.begin(code,"jin'tian'xi'an'ni",original),"locked long sentence");
+        r.select(4);
+        for(const auto &candidate:r.options(d,{},false,false,anchors))
+            check(candidate.spelling=="ni","locked syllable protected in local search");
+        auto local=r.options(d,{},true,true);
+        check(!local.empty(),"independent adjacent-word search");
+        for(const auto &w:local)check(w.spelling=="an'ni" && !w.shortCode,"no abbreviated replacement");
+    }
+}
 static void checkRevisions(Decoder &d){
     for(bool nine:{false,true}){
         Text code="jintiannihaoshijie";
@@ -102,32 +162,69 @@ static void checkRevisions(Decoder &d){
         check(edit.begin(split,"xi",city) && !edit.replace(*one,true),"respect locked boundary");
     }
 }
-static void checkSegmentationMass(){
-    // A tiny YYM3 fixture with two ways to spell the same output. The
-    // repeated reference to the whole word must not count as a third way.
-    Text pool,index,records;
-    auto u32=[](size_t value){
+struct TinyLexicon {
+    Text pool,records;
+    std::vector<size_t> offsets;
+    size_t entries=0;
+    static Text u32(size_t value){
         Text bytes;
         for(int i=0;i<4;i++)bytes+=char((value>>(8*i))&255);
         return bytes;
-    };
-    auto word=[&](Text text,Text pronunciation){
+    }
+    Text word(Text text,Text pronunciation){
+        ++entries;
         Text ref=u32(pool.size());
         pool+=Text(2,'\0')+char(text.size())+char(pronunciation.size())+text+pronunciation;
         return ref;
-    };
-    auto key=[&](Text code,Text refs){
-        index+=u32(16+3*4+records.size());
+    }
+    void key(Text code,Text refs){
+        offsets.push_back(records.size());
         records+=char(code.size())+code+char(refs.size()/4)+refs;
-    };
-    Text a=word("安","an"),b=word("白","bai"),ab=word("安白","an'bai");
-    key("an",a);key("anbai",ab+ab);key("bai",b);
-    Text bytes="YYM3"+u32(3)+u32(16+index.size()+records.size())+u32(3)+index+records+pool;
+    }
+    Text bytes() const {
+        Text index;
+        for(auto offset:offsets)index+=u32(16+4*offsets.size()+offset);
+        return "YYM3"+u32(offsets.size())+u32(16+index.size()+records.size())+u32(entries)+index+records+pool;
+    }
+};
+static void checkSegmentationMass(){
+    // The repeated reference to the whole word must not count as a third way.
+    TinyLexicon lex;
+    Text a=lex.word("安","an"),b=lex.word("白","bai"),ab=lex.word("安白","an'bai");
+    lex.key("an",a);lex.key("anbai",ab+ab);lex.key("bai",b);
+    Text bytes=lex.bytes();
     Decoder test(bytes,{},{},{},{},{});
     test.lookup("an");
     const auto rows=test.lookup("anbai");
     check(rows.at(0).text=="安白" && std::abs(rows.at(0).score-(-1.6+std::log(2.)))<1e-8,
           "two distinct segmentations, no duplicate source bonus");
+}
+static void checkRecovery(){
+    // Deliberately omit the prefix 我想. The local dictionary entries
+    // cannot form complete paths by ordinary left-to-right search.
+    const Text language="YYB1"+Text(4+65537*4,'\0');
+    for(bool nine:{false,true}){
+        auto keys=[&](Text letters){return nine?Decoder::digits(letters):letters;};
+        Text code=keys("woxiangshuijiao"),refs;
+        TinyLexicon lex;
+        Text water=lex.word("水","shui"),who=lex.word("谁","shui");
+        lex.key(keys("shui"),water+who);
+        lex.key(keys("shuijiao"),lex.word("水饺","shui'jiao"));
+        for(auto value:{"我想睡觉","我像睡觉","我想睡叫","我享睡觉","我想睡教",
+                        "我响睡觉","我想睡交","我想水饺","我想睡娇"})
+            refs+=lex.word(value,"wo'xiang'shui'jiao");
+        lex.key(code,refs);
+        auto bytes=lex.bytes();
+        Decoder d(bytes,{},{},{},{},{});
+        d.loadLanguage(language);
+        auto locked=d.lookup(code,"wo"),rows=d.lookup(code);
+        check(locked.size()==9 && rows.size()==11,"recovery only without a syllable lock");
+        for(size_t i=0;i<7;++i)
+            check(rows[i].text==locked[i].text && rows[i].score==locked[i].score,"first seven untouched");
+        check(rows[7].text=="我想水觉" && rows[8].text=="我想水饺" && rows[9].text=="我想谁觉",
+              "keep a better existing variant without using a new slot");
+        for(const auto &w:rows)check(Revision::available(code,{},w),"recovered rows remain editable");
+    }
 }
 static void editChecks(Decoder &d){
     for(bool nine:{false,true}){
@@ -294,7 +391,7 @@ static void auditTerms(Decoder &d,const Text &data){
     }
 }
 int main(int argc,char **argv) {
-    checkSegmentationMass();
+    checkSegmentationMass();checkRecovery();
     Text dir=argc>=2?Text(argv[1])+"/":"mobile/ios/Resources/";
     auto dictionary=load(dir+"pinyin.yym"), joins=load(dir+"joins.bin"),
         sounds=load(dir+"syllables.txt"), follow=load(dir+"follow.tsv"),
@@ -312,6 +409,7 @@ int main(int argc,char **argv) {
     catch(const std::runtime_error &){invalid=true;}
     check(invalid,"reject a table of the wrong kind");
     checkTerms(d,load(dir+"terms.tsv"));checkLearning();checkRevisions(d);
+    checkSentencePages();checkLocalSuggestions(d);
     check(d.lookup("nihao").at(0).text=="你好","full");
     check(d.lookup("64426").at(0).text=="你好","nine");
     check(d.lookup("64426","ni").at(0).text=="你好","syllable");
@@ -354,7 +452,7 @@ int main(int argc,char **argv) {
     for(int a=startArg;a<argc;++a)for(bool nine:{false,true}){
         std::ifstream file(argv[a]);check(bool(file),argv[a]);
         Text row;
-        int n=0,hit=0,five=0;
+        int n=0,hit=0,five=0,twenty=0;
         std::vector<double> times;
         while(std::getline(file,row)){
             if(row.empty() || row.front()=='#')continue;
@@ -371,14 +469,17 @@ int main(int argc,char **argv) {
                 rows=d.lookup(code.substr(0,k));
                 times.push_back(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count());
             }
-            for(size_t k=0;k<std::min(size_t(5),rows.size());++k){
-                if(rows[k].text==want && rows[k].used==code.size()){if(!k)hit++;five++;break;}
+            for(size_t k=0;k<std::min(size_t(20),rows.size());++k){
+                if(rows[k].text==want && rows[k].used==code.size()){
+                    hit+=k==0;five+=k<5;++twenty;break;
+                }
             }
         }
         check(n>0,"sample");
         std::sort(times.begin(),times.end());
         std::cout<<argv[a]<<" layout="<<(nine?9:26)<<" top1="<<hit<<"/"<<n<<" top5="<<five<<"/"<<n
-                 <<" p50="<<times[times.size()/2]<<"ms p95="<<times[times.size()*95/100]<<"ms\n";
+                 <<" p50="<<times[times.size()/2]<<"ms p95="<<times[times.size()*95/100]<<"ms"
+                 <<" top20="<<twenty<<"/"<<n<<"\n";
     }
     std::cout<<"iOS decoder checks passed.\n";
 }

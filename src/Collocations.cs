@@ -37,6 +37,19 @@ internal sealed class Collocations
         return -1;
     }
 
+    internal double Step(char a,char b,char c)
+    {
+        int p=Locate(pairs,4,b,c);
+        double score=p<0 ? -2 : c==2 ? Math.Max(-3,Math.Min(3,(pairs[p+3]-pairs[p+2])/16.0))
+            : Math.Max(-2,Math.Min(4.5,(.5*pairs[p+3]-pairs[p+2])/16+2));
+        if (a!=0)
+        {
+            int q=Locate(triples,5,a,((uint)b<<16)|c);
+            if (q>=0)score+=triples[q+4]/32.0;
+        }
+        return score;
+    }
+
     internal double Score(string text)
     {
         double score=0;
@@ -44,15 +57,7 @@ internal sealed class Collocations
         for(int i=0;i<=text.Length;i++)
         {
             char c=i==text.Length ? (char)2 : text[i];
-            int p=Locate(pairs,4,b,c);
-            if (p<0)score-=2;
-            else if (c==2)score+=Math.Max(-3,Math.Min(3,(pairs[p+3]-pairs[p+2])/16.0));
-            else score+=Math.Max(-2,Math.Min(4.5,(.5*pairs[p+3]-pairs[p+2])/16+2));
-            if (a!=0)
-            {
-                int q=Locate(triples,5,a,((uint)b<<16)|c);
-                if (q>=0)score+=triples[q+4]/32.0;
-            }
+            score+=Step(a,b,c);
             a=b;b=c;
         }
         return score;
