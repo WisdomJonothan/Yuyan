@@ -13,12 +13,15 @@ internal readonly struct Result
     internal Result(bool eat, string text = "") { Eaten = eat; Text = text; }
 }
 
-internal sealed class Engine
+internal sealed partial class Engine
 {
     private readonly Rime rime;
     private readonly Options settings;
     private readonly Predictor predictor;
     private readonly Dictionary<string, string> memory = new();
+    private readonly PersonalWords learned;
+    internal int LearnedCount => learned.Count;
+    internal bool LearningError => learned.Error;
     internal const int PageSize = 5;
     internal const int MaxCode = 64;
     internal string Raw { get; private set; } = "";
@@ -49,24 +52,39 @@ internal sealed class Engine
     private static readonly Result Taken = new(true);
     private static readonly Result Passed = new(false);
 
-    internal Engine(Rime rime, Options options, Predictor predictor)
+    internal Engine(Rime rime, Options options, Predictor predictor, string personalFile=null)
     {
         this.rime = rime;
         settings = options;
         this.predictor = predictor;
+        _=Collocations.Shared;
+        _=Terms.Shared;
+        learned=new PersonalWords(personalFile);
+        learned.Enable(settings.Learn);
         rime.Use(settings.Schema);
     }
 
     internal void Reload()
     {
         ClearMemory();
+        learned.Enable(settings.Learn && !Private);
         rime.Use(settings.Schema);
     }
 
     internal void SetPrivate(bool value)
     {
+        if (value)learned.Enable(false);
         Private = value;
         ClearMemory();
+        if (!value)learned.Enable(settings.Learn);
+    }
+
+    internal void FlushLearned() { if (!Private)learned.Flush(); }
+    internal bool ClearLearned()
+    {
+        if (Private)return false;
+        ClearMemory();
+        return learned.Clear();
     }
 
     internal void ClearMemory() { memory.Clear(); Reset(); }
@@ -89,6 +107,7 @@ internal sealed class Engine
 
     internal void ClearCode()
     {
+        ClearCorrection();
         Raw = Preedit = Hint = Source = "";
         Choices = new List<Choice>();
         Page = Cursor = Highlight = syllables = 0;
@@ -109,11 +128,13 @@ internal sealed class Engine
 
     private void Build()
     {
+        ClearCorrection();
         Hint = Source = "";
         Page = Highlight = 0;
         Preedit = rime.Preedit();
         if (Preedit.Length == 0) Preedit = Raw;
         string[] parts = Preedit.Split(new[] { ' ', '\'' }, StringSplitOptions.RemoveEmptyEntries);
+        units=parts;
         syllables = parts.Length;
         int limit = CanSuggest || settings.Sentence && syllables>=3 ? 24 : 8;
         bool components = !settings.Double && Raw.StartsWith("u",StringComparison.Ordinal);
@@ -152,6 +173,14 @@ internal sealed class Engine
                     if (index < 0) { Choices.Insert(0,new Choice(picked,-1)); index=0; }
                     Source = "常用";
                 }
+                else if (!Private && settings.Learn && learned.Find(PinCode) is string personal)
+                {
+                    index=Choices.FindIndex(x=>x.Text==personal);
+                    if (index<0){Choices.Insert(0,new Choice(personal,-1));index=0;}
+                    Source="个人";
+                }
+                if (Source=="" && settings.Domains && !settings.Double)
+                    Source=Terms.Shared.Apply(settings,Raw,parts,Choices);
                 if (Source == "" && settings.ContextRank && CanSuggest)
                 {
                     index = prediction?.Winner(Choices, syllables) ?? 0;
@@ -204,6 +233,21 @@ internal sealed class Engine
             added++;
         }
         if (better.Length!=0) Offer(better,true);
+        // A trailing question or suggestion can consume the last character
+        // of a perfectly good word. Only re-decode that word, preserving
+        // every earlier character and leaving the native choice available.
+        if (better.Length==0 && original[n-2]!=original[n-1] &&
+            (parts[n-1]=="ma" && "码马妈嘛骂".Contains(original[n-1]) ||
+             parts[n-1]=="ba" && original[n-1]=='把'))
+        {
+            string word=rime.Suffix(parts[n-3]+"'"+parts[n-2],1).FirstOrDefault()?.Text;
+            if (word?.Length==2 && lexicon.Known(word))
+            {
+                string candidate=original.Substring(0,n-3)+word+(parts[n-1]=="ma" ? "吗" : "吧");
+                double gain=Collocations.Shared.Score(candidate)-Collocations.Shared.Score(original);
+                if (gain>0)Offer(candidate,gain>=1.5 || word==original.Substring(n-3,2));
+            }
+        }
         // Keep the top partial selections reachable; fill at most two slots.
         if ("的了吧吗呢啦呀啊着过".Contains(original[n-1]) ||
             Choices.Take(PageSize).Count(c=>c.Text.Length==n)>=3)return;
@@ -219,7 +263,7 @@ internal sealed class Engine
     // arriving after the last key can only appear as a first-page Tab hint.
     private void MovePage(int page)
     {
-        if (!isTool && page>Page && Choices.Count <= (page+1)*PageSize)
+        if (!isTool && !Editing && page>Page && Choices.Count <= (page+1)*PageSize)
         {
             var seen = new HashSet<int>(Choices.Select(c=>c.Index));
             var local = new HashSet<string>(Choices.Where(c=>c.Index<0).Select(c=>c.Text));
@@ -267,9 +311,9 @@ internal sealed class Engine
     // partial selection on the user's main Rime session.
     internal void Refine()
     {
-        if (predictor==null || !settings.Model || Private || !Composing || Partial || isTool ||
+        if (predictor==null || !settings.Model || Private || !Composing || Partial || isTool || Editing ||
             Page!=0 || Highlight!=0 || Cursor!=Raw.Length || Choices.Count==0 ||
-            Source=="常用" || Source=="置顶" || Source=="短语" || Choices[0].Text.Length!=syllables) return;
+            Source!="" && Source!="整句" && Source!="语境" || Choices[0].Text.Length!=syllables) return;
         string baseline=Choices[0].Text, code=Raw;
         if (!baseline.All(Prediction.Han)) return;
         int epoch=version;
@@ -300,7 +344,7 @@ internal sealed class Engine
             .Select(c=>c.Text).Take(18).ToArray();
         if(words.Length<2)return;
         predictor.Request(prefix,1,p=>{
-            if(epoch!=version || code!=Raw || !Composing || Partial || Page!=0 || Highlight!=0 ||
+            if(epoch!=version || code!=Raw || !Composing || Partial || Editing || Page!=0 || Highlight!=0 ||
                 Choices.Count==0 || Choices[0].Text!=baseline || Private)return;
             int index=p.Winner(options,length);
             if(index>0 && p.Score(options[index].Text)>=.035)
@@ -336,11 +380,12 @@ internal sealed class Engine
         SetCode(code);
     }
 
-    private Result Choose(int position, string punctuation = "")
+    private Result Choose(int position, string punctuation = "",bool deliberate=false)
     {
         int i = Page * PageSize + position;
         if (i < 0 || i >= Choices.Count) return Taken;
         var item = Choices[i];
+        if (Editing) { ReplaceAt(item.Text); return Taken; }
         string value = item.Index < 0 ? item.Text : rime.Select(item.Index);
         if (value.Length == 0)
         {
@@ -351,7 +396,9 @@ internal sealed class Engine
             if (Choices.Count > 0) value = rime.Select(Choices[0].Index);
             if (value.Length == 0) return Taken;
         }
-        if (!Private && settings.Remember && !Partial && (item.Index>=0 || item.Index==Choice.Sentence) &&
+        if (!Private && settings.Learn && deliberate && !Partial && i>0 && item.Index!=-1 &&
+            value.Length==syllables && value.Length<=4)learned.Remember(PinCode,value);
+        if (!Private && settings.Remember && !Partial && item.Index!=-1 &&
             i > 0 && Raw.Length >= 2 && Raw.Length <= 24 && value.Length <= 8)
         {
             if (memory.Count >= 128) memory.Clear();
@@ -364,14 +411,14 @@ internal sealed class Engine
     internal bool TogglePin(int position)
     {
         int i=Page*PageSize+position;
-        if(Private || Partial || isTool || !Composing || Raw.Length>24 || Shortcut().Length!=0 ||
+        if(Private || Partial || Editing || isTool || !Composing || Raw.Length>24 || Shortcut().Length!=0 ||
             position<0 || position>=PageSize || i>=Choices.Count)return false;
         var c=Choices[i];
         if(settings.Pins.TryGetValue(PinCode,out var prior) && c.Text==prior)
             settings.Pins.Remove(PinCode);
         else
         {
-            if((c.Index==-1 && !(i==0 && Source=="常用")) || c.Text.Length!=syllables || !c.Text.All(Prediction.Han) ||
+            if((c.Index==-1 && !(i==0 && Source is "常用" or "个人")) || c.Text.Length!=syllables || !c.Text.All(Prediction.Han) ||
                 (prior==null && settings.Pins.Count>=500))return false;
             settings.Pins[PinCode]=c.Text;
         }
@@ -380,7 +427,8 @@ internal sealed class Engine
         return true;
     }
     internal Result Click(int position) => position == -1 ? Tab() :
-        (position >= 0 && position < PageSize ? Choose(position) : Passed);
+        position>=EditPickBase ? (StartCorrection(position-EditPickBase) ? Taken : Passed) :
+        (position >= 0 && position < PageSize ? Choose(position,deliberate:true) : Passed);
 
     private Result Tab()
     {
@@ -439,6 +487,18 @@ internal sealed class Engine
             return new Result(true, text);
         }
         if (Ascii) return Passed;
+        if (Editing)
+        {
+            if (key==Keys.Space && Choices.Count==0)return Taken;
+            if (key is Keys.Back or Keys.Escape or Keys.Tab) { CancelCorrection(); return Taken; }
+            if (key is Keys.Left or Keys.Right or Keys.Home or Keys.End)
+            {
+                int at=key switch {Keys.Home=>0, Keys.End=>units.Length-1,
+                    Keys.Left=>editAt-1, _=>editAt+1};
+                EditAt(Math.Max(0,Math.Min(at,units.Length-1)));
+                return Taken;
+            }
+        }
         if (key == Keys.Tab && !shift) return Tab();
         if (key == Keys.Escape)
         {
@@ -482,13 +542,14 @@ internal sealed class Engine
         if (Composing && !shift)
         {
             int current = Page * PageSize + Highlight;
-            if (key >= Keys.D1 && key <= Keys.D5) return Choose((int)key - (int)Keys.D1);
-            if (key >= Keys.NumPad1 && key <= Keys.NumPad5) return Choose((int)key - (int)Keys.NumPad1);
+            if (key >= Keys.D1 && key <= Keys.D5) return Choose((int)key - (int)Keys.D1,deliberate:true);
+            if (key >= Keys.NumPad1 && key <= Keys.NumPad5) return Choose((int)key - (int)Keys.NumPad1,deliberate:true);
             switch (key)
             {
-                case Keys.Space: return Choices.Count == 0 ? Finish(Raw) : Choose(Highlight);
+                case Keys.Space: return Choices.Count == 0 ? Finish(Raw) : Choose(Highlight,deliberate:true);
                 case Keys.Return: return Finish(Raw);
                 case Keys.Back:
+                    if (UndoCorrection()) return Taken;
                     if (Partial) { Rebuild(); return Taken; }
                     if (Cursor > 0) { Raw = Raw.Remove(--Cursor, 1); Rebuild(); }
                     return Taken;
@@ -508,6 +569,7 @@ internal sealed class Engine
                 case Keys.Up:
                     if (Highlight > 0) Highlight--;
                     else if (Page > 0) { MovePage(Page - 1); Highlight = PageSize - 1; }
+                    else if (CanCorrect) StartCorrection(UnitAtCursor());
                     return Taken;
                 case Keys.Down:
                     if (Highlight == PageSize - 1 && HasMore) MovePage(Page + 1);
@@ -518,6 +580,7 @@ internal sealed class Engine
         string punct = Punctuation(key, shift);
         if (punct.Length > 0)
         {
+            if (Editing) CancelCorrection();
             if (Composing && Choices.Count > 0) return Choose(Highlight, punct);
             return Finish(Raw + punct);
         }

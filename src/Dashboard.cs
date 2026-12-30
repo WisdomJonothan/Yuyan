@@ -57,11 +57,11 @@ internal sealed class Dashboard : Form
         Font = F(14);
         page.Bounds = R(179,0,685,576); page.BackColor = Style.Paper;
         Controls.Add(page);
-        var sections = new[]{ "输入体验", "输入设置", "快捷短语", "使用帮助", "候选窗外观" };
+        var sections = new[]{ "输入体验", "输入设置", "快捷短语", "使用帮助", "候选窗外观", "词库与学习" };
         for (int i=0;i<sections.Length;i++)
         {
             int dest = i;
-            int row = i switch { 4 => 2, >=2 => i+1, _ => i };
+            int row = i switch { 5 => 2, 4 => 3, >=2 => i+2, _ => i };
             var item = new ActionButton(sections[i]) {
                 Bounds = R(16,108+52*row,146,42), AlignStart = true, Font = F(15),
                 BackColor = Color.White, TabIndex = row+1
@@ -139,6 +139,7 @@ internal sealed class Dashboard : Form
             case 2: Phrases(); break;
             case 3: HelpPage(); break;
             case 4: AppearancePage(); break;
+            case 5: Vocabulary(); break;
         }
         page.ResumeLayout(true);
         UpdateState();
@@ -147,7 +148,7 @@ internal sealed class Dashboard : Form
 
     private void Practice()
     {
-        Title("试打一下","在下方直接键入拼音。试打内容只在本窗口保留。");
+        Title("试打一下","打长句时，点拼音或按 ↑ 改字，← → 换位置，数字选字后按空格上屏。");
         state=L("",363,28,287,32,13,true,Style.Teal);
         state.TextAlign=ContentAlignment.MiddleRight;
         var box=Box(31,110,622,209);
@@ -273,8 +274,54 @@ internal sealed class Dashboard : Form
         Toggle("智能整句建议",328,131,settings.Sentence,v=>settings.Sentence=v,cfg);
         Btn("候选窗外观",18,170,131,34,()=>Go(4),false,cfg);
         L("更换皮肤、字号和排列方式",163,170,404,34,13,false,Style.Quiet,cfg);
-        Btn("清除选词记忆",31,507,147,40,()=>{engine.ClearMemory();MessageBox.Show(this,"已清除本次选词记忆。","语燕");});
+        Btn("清除本次选词记忆",31,507,159,40,()=>{engine.ClearMemory();MessageBox.Show(this,"已清除本次选词记忆。","语燕");});
+        Btn("词库与学习",204,507,140,40,()=>Go(5));
         Btn("模型检测与下载",455,507,198,40,()=>ShowSetup?.Invoke(),true);
+    }
+
+    private void Vocabulary()
+    {
+        Title("词库与学习","选用常写的专业词。全拼优先显示匹配词，简拼保留原首选。");
+        var terms=Box(31,104,622,191);
+        L("专业词库",18,11,200,32,16,true,Style.Ink,terms);
+        L("全拼和模糊音方案可用",381,12,220,30,13,false,Style.Quiet,terms)
+            .TextAlign=ContentAlignment.MiddleRight;
+        void Domain(int y,string group,string name,string examples,bool current,Action<bool> apply)
+        {
+            var toggle=Toggle(name+"   ·   "+Terms.Shared.Count(group)+" 词",20,y,current,apply,terms);
+            toggle.Width=D(165);
+            L(examples,193,y,405,34,14,false,Style.Quiet,terms);
+        }
+        Domain(48,"tech","科技","深度学习  ·  数据清洗  ·  容器编排",settings.Tech,v=>settings.Tech=v);
+        Domain(93,"office","办公","项目管理  ·  采购申请  ·  会议地点",settings.Office,v=>settings.Office=v);
+        Domain(138,"engineering","工程","钢结构  ·  施工进度  ·  质量检验",settings.Engineering,v=>settings.Engineering=v);
+        var local=Box(31,310,622,185);
+        L("个人用词",18,10,178,32,16,true,Style.Ink,local);
+        var status=L("",271,11,330,30,13,false,Style.Teal,local);
+        status.TextAlign=ContentAlignment.MiddleRight;
+        void RefreshCount()
+        {
+            status.Text=engine.Private ? "隐私模式已暂停学习" :
+                engine.LearningError ? "无法读写本机词表，请检查磁盘或清除词表" :
+                settings.Learn ? $"已记住 {engine.LearnedCount} / {PersonalWords.Limit} 条" : "未开启";
+        }
+        var learn=Toggle("跨次启动记住选词",20,47,settings.Learn,v=>settings.Learn=v,local);
+        learn.Enabled=!engine.Private;
+        learn.CheckedChanged+=(_,_)=>RefreshCount();
+        var clear=Btn("清空个人词表",455,46,147,36,()=>{
+            if (MessageBox.Show(this,"删除本机记住的选词并清除本次记忆？快捷短语和置顶词会保留。",
+                "语燕",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+            if (!engine.ClearLearned())MessageBox.Show(this,"未能删除本机词表，请检查文件权限。","语燕");
+            RefreshCount();
+        },false,local);
+        clear.Enabled=!engine.Private;
+        L("只记明确改选的 1–4 字候选和对应编码，保存在这台电脑的当前用户下。",
+            18,92,588,30,13,false,Style.Quiet,local);
+        L("关闭后暂停使用，已记内容仍保留。隐私模式下不读写个人词表。",
+            18,126,588,30,13,false,Style.Quiet,local);
+        RefreshCount();
+        L("试试改字，选完后按退格可撤销。",31,509,407,37,13,false,Style.Quiet);
+        Btn("试打长句",505,508,148,40,()=>Example("","bangwodaibeikafei"),true);
     }
 
     private void AppearancePage()
@@ -491,6 +538,7 @@ internal sealed class Dashboard : Form
         string[][] rows={
             new[]{"切换输入法","Win + 空格选择语燕。轻按 Shift 切换中英文。"},
             new[]{"选词与编辑","空格或 1–5 选词，右击置顶。← → 改拼音，- = 翻页。"},
+            new[]{"整句改字","点拼音或按 ↑，← → 移动，选字后按空格。退格撤销。"},
             new[]{"原文与取消","回车上屏原文。Esc 取消。用单引号分音，如 xi'an。"},
             new[]{"模型建议","Tab 仅在有建议时采纳。隐私模式暂停模型和记忆。"},
             new[]{"常用工具","orq 日期，osj 时间，oxq 星期。v12+8*3 计算。"},
@@ -500,11 +548,11 @@ internal sealed class Dashboard : Form
         };
         if(Program.PracticeOnly){
             rows[0]=new[]{"试用范围","仅在「输入体验」试打。轻按 Shift 切换中英文。"};
-            rows[7]=new[]{"单独保存","试用版设置保存在 %LOCALAPPDATA%\\YuyanPreview。"};
+            rows[8]=new[]{"单独保存","试用版设置保存在 %LOCALAPPDATA%\\YuyanPreview。"};
         }
         for(int i=0;i<rows.Length;i++){
-            L(rows[i][0],15,10+i*40,120,36,14,true,Style.Teal,box);
-            L(rows[i][1],137,10+i*40,469,36,13,false,Style.Ink,box);
+            L(rows[i][0],15,7+i*36,120,36,14,true,Style.Teal,box);
+            L(rows[i][1],137,7+i*36,469,36,13,false,Style.Ink,box);
         }
         Btn("GitHub 项目",31,466,148,40,()=>Open("https://github.com/WisdomJonothan/Yuyan"));
         Btn("反馈问题",193,466,133,40,()=>Open("https://github.com/WisdomJonothan/Yuyan/issues"));

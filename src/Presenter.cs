@@ -14,6 +14,7 @@ internal sealed class Frame
     internal readonly int FontSize, Highlight, Page;
     internal readonly string Skin, Title, Tag, Hint, Toast;
     internal readonly string[] Items;
+    internal readonly string[] Syllables;
     internal readonly Rectangle Caret;
     private Frame(Options options)
     {
@@ -30,6 +31,14 @@ internal sealed class Frame
         // Labels such as 置顶 or 常用 refer to the first candidate, not
         // whichever item happens to be highlighted on a later page.
         Tag=engine.Private ? "隐私" : Page==0 || engine.Source is "拆字" or "换算" ? engine.Source : "";
+        Syllables=engine.Syllables;
+        if (engine.Editing)
+        {
+            Title=engine.EditTitle;
+            Tag=engine.Choices.Count==0 ? "无替换" : engine.Private ? "隐私 · 改字" : "← 改字 →";
+        }
+        else if (engine.CanCorrect && Tag=="")Tag="↑ 改字";
+        if (Syllables!=null)Title=string.Join(" ",Syllables);
         Hint=toast=="" ? engine.Display(engine.Hint) : "";
         Items=engine.Choices.Skip(Page*Engine.PageSize).Take(Engine.PageSize)
             .Select(c=>engine.Display(c.Text)).ToArray();

@@ -24,7 +24,9 @@ struct Candidate {
 };
 
 class Decoder {
-    View data, pairs;
+    View data, pairs, language, triples;
+    static constexpr size_t tableStart=8+65537*4,contextMin=11,longNineMin=24;
+    static constexpr double pairScale=.7;
     size_t size, pool;
     std::vector<Text> sounds;
     std::unordered_map<View,View> predictions, follow, symbols;
@@ -124,13 +126,70 @@ class Decoder {
 
     // The shared index limits words to BMP Han, encoded in three UTF-8 bytes.
     static View tail(View s,size_t chars) { return s.substr(s.size()-std::min(s.size(),3*chars)); }
+    static uint16_t hanAt(View s,size_t i) {
+        return uint16_t(((s[i]&15)<<12)|((s[i+1]&63)<<6)|(s[i+2]&63));
+    }
+    static View table(View bytes,View magic,size_t stride) {
+        if(bytes.size()<tableStart || bytes.substr(0,4)!=magic || read(bytes,8,4)!=0 ||
+           tableStart+stride*read(bytes,4,4)!=bytes.size())throw std::runtime_error("Invalid context table");
+        const size_t count=read(bytes,4,4);
+        size_t prev=0;
+        for(size_t i=0;i<=65536;++i){
+            size_t at=read(bytes,8+4*i,4);
+            if(at<prev || at>count)throw std::runtime_error("Invalid context index");
+            prev=at;
+        }
+        if(prev!=count)throw std::runtime_error("Incomplete context table");
+        return bytes;
+    }
+    double pair(uint16_t x,uint16_t y) const {
+        if(language.empty())return 0;
+        size_t lo=read(language,8+4*x,4),hi=read(language,12+4*x,4);
+        while(lo<hi){
+            size_t mid=(lo+hi)/2,off=tableStart+mid*4;
+            auto c=read(language,off,2);
+            if(c<y)lo=mid+1;
+            else if(c>y)hi=mid;
+            else{
+                double conditional=-int(uint8_t(language[off+2]))/16.;
+                double base=-int(uint8_t(language[off+3]))/16.;
+                if(y==2)return std::clamp(conditional-base,-3.,3.)*.7;
+                return std::clamp(conditional-.5*base+2.,-2.,4.5);
+            }
+        }
+        return -2.;
+    }
+    double fluency(View left,View word) const {
+        double s=pair(left.empty()?1:hanAt(left,left.size()-3),hanAt(word,0));
+        for(size_t i=3;i<word.size();i+=3)s+=pair(hanAt(word,i-3),hanAt(word,i))*.1;
+        return s*pairScale;
+    }
+    double triple(uint16_t x,uint16_t y,uint16_t z) const {
+        if(triples.empty())return 0;
+        size_t lo=read(triples,8+4*x,4),hi=read(triples,12+4*x,4);
+        uint32_t key=(uint32_t(y)<<16)|z;
+        while(lo<hi){
+            size_t mid=(lo+hi)/2,off=tableStart+mid*5;
+            auto c=read(triples,off,4);
+            if(c<key)lo=mid+1;
+            else if(c>key)hi=mid;
+            else return uint8_t(triples[off+4])/32.;
+        }
+        return 0;
+    }
+    double phraseFit(View left,View word) const {
+        if(left.empty())return 0;
+        uint16_t last=hanAt(left,left.size()-3);
+        double s=triple(left.size()>=6?hanAt(left,left.size()-6):1,last,hanAt(word,0));
+        if(word.size()>=6)s+=triple(last,hanAt(word,0),hanAt(word,3));
+        return s;
+    }
     uint32_t frequency(View a,View b) const {
         uint64_t packed=0;
         for(auto s : {a,b}) {
             if(s.size()%3) return 0;
             for(size_t i=0;i<s.size();i+=3) {
-                uint16_t han=((s[i]&15)<<12)|((s[i+1]&63)<<6)|(s[i+2]&63);
-                packed=(packed<<16)|han;
+                packed=(packed<<16)|hanAt(s,i);
             }
         }
         size_t count=pairs.size()/12,lo=0,hi=count;
@@ -214,10 +273,35 @@ public:
         }
         parse(links,follow);parse(scores,predictions);parse(extras,symbols);
     }
+    // These read-only views share the lifetime of their mapped assets.
+    void loadLanguage(View bytes){language=table(bytes,"YYB1",4);clearPath();}
+    void loadTriples(View bytes){triples=table(bytes,"YYT1",5);clearPath();}
     static Text digits(View code) {
         Text r;
         for(auto c:code) if(c>='a' && c<='z') r+="22233344455566677778889999"[c-'a'];
         return r;
+    }
+    static bool han(View text) {
+        if(text.empty() || text.size()%3)return false;
+        for(size_t i=0;i<text.size();i+=3) {
+            unsigned a=uint8_t(text[i]),b=uint8_t(text[i+1]),c=uint8_t(text[i+2]);
+            if((a&0xf0)!=0xe0 || (b&0xc0)!=0x80 || (c&0xc0)!=0x80)return false;
+            unsigned point=((a&15)<<12)|((b&63)<<6)|(c&63);
+            if(point<0x3400 || point>0x9fff)return false;
+        }
+        return true;
+    }
+    static Text letters(View spelling) {
+        Text code;
+        for(char ch:spelling)if(ch!='\'')code+=ch;
+        return code;
+    }
+    // Exact dictionary spans for on-demand editing. No changes to the
+    // incremental sentence chart or the ranking of the original input.
+    std::vector<Candidate> replacements(View key) {
+        std::vector<Candidate> result;
+        for(const auto &w:exact(key))if(!w.shortCode)result.push_back(w);
+        return result;
     }
     void remember(View code,View value) {
         if(code.size()<2 || code.size()>24 || value.size()>24) return;
@@ -272,6 +356,8 @@ public:
         if(cache.size()>512)cache.clear();
         const bool nine=code.front()>='2' && code.front()<='9';
         const size_t width=nine?8:6;
+        const bool sentence=!language.empty() && len>=contextMin;
+        const bool longNine=sentence && nine && len>=longNineMin;
         Locks locks(filter);
         if(!prefix(code,nine?digits(locks.letters):locks.letters) || locks.letters.empty()){
             filter={};locks.letters.clear();
@@ -285,7 +371,9 @@ public:
         // A single preedit can reuse earlier columns while its exact context
         // and syllable locks stay unchanged. The UI clears this on field exit.
         context=tail(context,4);
-        if(context!=pathContext || filter!=pathFilter || !personal)clearPath();
+        if(context!=pathContext || filter!=pathFilter || !personal ||
+           (pathCode.size()<contextMin)!=(len<contextMin) ||
+           (nine && (pathCode.size()<longNineMin)!=(len<longNineMin)))clearPath();
         if(chart.empty())chart.emplace_back(1);
         size_t shared=0;
         while(shared+1<len && shared<pathCode.size() && code[shared]==pathCode[shared])++shared;
@@ -315,10 +403,13 @@ public:
                         double score=left.score+word.score;
                         // Avoid over-segmenting ambiguous keys into many
                         // short syllables. The word pool contains BMP Han only.
-                        if(!word.shortCode)score-=.8*(word.text.size()/3);
-                        if(!word.shortCode && word.text.size()>=9)score+=1.9;
-                        if(!start)score+=join(context,word.text)+transition(context,word.text);
-                        else score+=transition(left.text,word.text)-(left.shortCode?4:0);
+                        if(!word.shortCode)score-=(longNine?1.8:.8)*(word.text.size()/3);
+                        if(!word.shortCode && word.text.size()>=9)score+=longNine?2.5:1.9;
+                        if(!start)score+=join(context,word.text);
+                        score+=transition(start?View(left.text):context,word.text);
+                        if(sentence && !word.shortCode)
+                            score+=fluency(left.text,word.text)+phraseFit(left.text,word.text);
+                        if(start && left.shortCode)score-=4;
                         Candidate path{left.text+word.text,start?left.spelling+"'"+word.spelling:word.spelling,
                                        end,score,left.shortCode||word.shortCode};
                         if(end!=len){retain(column,std::move(path),width);continue;}
@@ -327,6 +418,11 @@ public:
                         // only. They must not leak into a longer preedit.
                         if(!path.shortCode && endsInParticle(path.text))path.score+=2.;
                         if(!start && !word.shortCode && nine)path.score+=clockBonus(word.text,hour);
+                        if(sentence && !path.shortCode && path.text.size()>=9){
+                            const size_t last=path.text.size()-3;
+                            path.score+=pairScale*pair(hanAt(path.text,last),2)
+                                       +triple(hanAt(path.text,last-3),hanAt(path.text,last),2);
+                        }
                         full.push_back(std::move(path));
                     }
                 }

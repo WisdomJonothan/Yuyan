@@ -10,14 +10,14 @@ using Timer = System.Windows.Forms.Timer;
 [assembly: AssemblyTitle("语燕拼音")]
 [assembly: AssemblyProduct("Yuyan")]
 [assembly: AssemblyCompany("Yuyan contributors")]
-[assembly: AssemblyVersion("0.1.3.0")]
-[assembly: AssemblyFileVersion("0.1.3.0")]
+[assembly: AssemblyVersion("0.1.4.0")]
+[assembly: AssemblyFileVersion("0.1.4.0")]
 
 namespace Yuyan;
 
 internal static class Program
 {
-    internal const string Version = "0.1.3";
+    internal const string Version = "0.1.4";
 #if YUYAN_PREVIEW
     internal static readonly bool PracticeOnly = true;
 #else
@@ -77,7 +77,7 @@ internal sealed class Host : ApplicationContext
         settings=Options.Load();
         rime=new Rime(Path.Combine(Options.Home,"rime"));
         predictor=new Predictor();
-        engine=new Engine(rime,settings,predictor);
+        engine=new Engine(rime,settings,predictor,Path.Combine(Options.Home,"words.bin"));
         panel=new Dashboard(settings,engine,predictor);
         _=panel.Handle;
         popup=new Presenter(panel);
@@ -108,6 +108,7 @@ internal sealed class Host : ApplicationContext
         engine.Refresh+=QueuePaint;
         popup.Chosen+=OnChoice;
         idle.Tick+=(_,_)=>{
+            if (elapsed.ElapsedMilliseconds>450)engine.FlushLearned();
             if (toast && elapsed.ElapsedMilliseconds>870) { toast=false; popup.Hide(); }
             if (!preview && active.Pid!=0 && (!active.IsFront || !active.ValidWindow())) { Reset(); return; }
             if (elapsed.ElapsedMilliseconds>4500 && !engine.Composing && popup.Visible)
@@ -136,13 +137,14 @@ internal sealed class Host : ApplicationContext
         var menu=new ContextMenuStrip{ShowImageMargin=false,Font=new Font("Microsoft YaHei UI",10)};
         menu.Items.Add(Program.Title+" · 试打",null,(_,_)=>{panel.Go(0);panel.Reveal();});
         menu.Items.Add("输入设置",null,(_,_)=>{panel.Go(1);panel.Reveal();});
+        menu.Items.Add("词库与学习",null,(_,_)=>{panel.Go(5);panel.Reveal();});
         menu.Items.Add("候选窗外观",null,(_,_)=>{panel.Go(4);panel.Reveal();});
         menu.Items.Add("快捷短语",null,(_,_)=>{panel.Go(2);panel.Reveal();});
         menu.Items.Add(new ToolStripSeparator());
         privacy=new ToolStripMenuItem("隐私模式");
         privacy.Click+=(_,_)=>{ChangePrivacy(!engine.Private);if(panel.Visible)panel.Go(1);};
         menu.Items.Add(privacy);
-        menu.Items.Add("清除选词记忆",null,(_,_)=>{Reset();engine.ClearMemory();});
+        menu.Items.Add("清除本次选词记忆",null,(_,_)=>{Reset();engine.ClearMemory();});
         menu.Items.Add("清空置顶词",null,(_,_)=>{
             if(settings.Pins.Count>0 && MessageBox.Show("清空全部手动置顶词？快捷短语会保留。","语燕",
                 MessageBoxButtons.OKCancel,MessageBoxIcon.Question)==DialogResult.OK)
@@ -197,7 +199,7 @@ internal sealed class Host : ApplicationContext
     };
     private void OnChoice(int index)
     {
-        if(index>=100)
+        if(index>=100 && index<Engine.EditPickBase)
         {
             if((preview&&panel.Testing || active.IsFront && active.ValidWindow()) && engine.TogglePin(index-100))
             { Persist();QueuePaint(); }
@@ -272,6 +274,7 @@ internal sealed class Host : ApplicationContext
         if(disposing && !closing)
         {
             closing=true;
+            engine.FlushLearned();
             wakeHandle.Unregister(null);quitHandle.Unregister(null);
             idle.Stop();refine.Stop();
             channel?.Dispose();

@@ -18,12 +18,16 @@ ASSETS={
     "follow.tsv":"out/mobile/follow.tsv",
     "joins.bin":"out/data/joins.bin",
     "symbols.tsv":"data/symbols.tsv",
+    "terms.tsv":"data/terms.tsv",
+    "pairs.bin":"data/pairs.bin",
+    "triples.bin":"data/triples.bin",
+    "Apache-2.0.txt":"licenses/Apache-2.0.txt",
     "qwen-context.tsv":"data/qwen-context.tsv",
     "LICENSE.txt":"LICENSE",
     "NOTICE.txt":"NOTICE.md",
 }
 PROJECT=[
-    "App.m","App-Info.plist","Keyboard.mm","Keyboard-Info.plist","Decoder.hpp","PrivacyInfo.xcprivacy",
+    "App.m","App-Info.plist","Keyboard.mm","Keyboard-Info.plist","Decoder.hpp","Editing.hpp","PrivacyInfo.xcprivacy",
     "Assets.xcassets/Contents.json","Assets.xcassets/AppIcon.appiconset/Contents.json",
     "Assets.xcassets/AppIcon.appiconset/Icon.png","Assets.xcassets/Swallow.imageset/Contents.json",
     "Assets.xcassets/Swallow.imageset/Icon.png","Yuyan.xcodeproj/project.pbxproj",
@@ -66,21 +70,50 @@ def verify():
     ids=re.findall(r"^\s*([0-9A-F]{24}) = \{ isa =",text,re.M)
     if len(ids)!=len(set(ids)) or set(ids)!=set(re.findall(r"[0-9A-F]{24}",text)):
         raise ValueError("Inconsistent Xcode object references")
-    if any(f'path = "Resources/{name}";' not in text for name in ASSETS):
-        raise ValueError("Missing Xcode resource reference")
+    # A PBXFileReference alone makes the file visible in Xcode, but does not
+    # copy it to the keyboard extension. Follow the build-file links as well.
+    resources=re.findall(r"isa = PBXResourcesBuildPhase;[^\n]*?files = \((.*?)\);",text)
+    phases={}
+    for name in ASSETS:
+        ref=re.search(r'([0-9A-F]{24}) = \{ isa = PBXFileReference;[^\n]*?path = "Resources/'+re.escape(name)+r'";',text)
+        build=ref and re.search(r'([0-9A-F]{24}) = \{ isa = PBXBuildFile; fileRef = '+ref[1]+';',text)
+        phases[name]=next((i for i,phase in enumerate(resources) if build and build[1] in phase),None)
+        if phases[name] is None:
+            raise ValueError("Missing Xcode resource build entry: "+name)
+    if any(phases[name]!=phases["pinyin.yym"] for name in ASSETS if not name.endswith(".txt") or name=="syllables.txt"):
+        raise ValueError("Keyboard resources in different targets")
+    if phases["Apache-2.0.txt"]!=phases["NOTICE.txt"] or phases["LICENSE.txt"]!=phases["NOTICE.txt"]:
+        raise ValueError("Missing in-app license text")
+    terms=(RES/"terms.tsv").read_bytes()
+    if terms!=(ROOT/ASSETS["terms.tsv"]).read_bytes() or terms.startswith(b"\xef\xbb\xbf"):
+        raise ValueError("Stale or incorrectly encoded terminology")
+    groups=set()
+    for line in terms.decode("utf8").splitlines():
+        if not line or line.startswith("#"):continue
+        group,spelling,word=line.split("\t")
+        if not re.fullmatch(r"[a-z]+(?:'[a-z]+)*",spelling) or len(word)!=spelling.count("'")+1 or not re.fullmatch(r"[\u3400-\u9fff]+",word):
+            raise ValueError("Invalid terminology: "+line)
+        groups.add(group)
+    if groups!={"tech","office","engineering"}:
+        raise ValueError("Expected technology, office and engineering terminology")
     with (RES/"pinyin.yym").open("rb") as f:
         magic,count,pool,items=struct.unpack("<4sIII",f.read(16))
         if magic!=b"YYM3" or not items or not 16+4*count<=pool<(RES/"pinyin.yym").stat().st_size:
             raise ValueError("Invalid mobile lexicon")
     if (RES/"joins.bin").stat().st_size%12:
         raise ValueError("Invalid joins table")
+    for name,kind,stride in [("pairs.bin",b"YYB1",4),("triples.bin",b"YYT1",5)]:
+        raw=(RES/name).read_bytes()
+        magic,n,*offsets=struct.unpack_from("<4sI65537I",raw)
+        if magic!=kind or len(raw)!=262156+n*stride or offsets[0] or offsets[-1]!=n or any(a>b for a,b in zip(offsets,offsets[1:])):
+            raise ValueError("Invalid probability table: "+name)
     print(f"Verified {items:,} lexical entries, {len(ids)} Xcode objects and {len(ASSETS)} assets")
 
 def package():
     files={name:IOS/name for name in PROJECT}
     files.update({"Resources/"+name:RES/name for name in ASSETS})
     files["README.md"]=ROOT/"docs/ios.md"
-    dest=ROOT/"artifacts/Yuyan-0.1.3-iOS-Source.zip"
+    dest=ROOT/"artifacts/Yuyan-0.1.4-iOS-Source.zip"
     dest.parent.mkdir(exist_ok=True)
     with ZipFile(dest,"w") as z:
         for name,path in files.items():

@@ -1,5 +1,5 @@
 #import <UIKit/UIKit.h>
-#include "Decoder.hpp"
+#include "Editing.hpp"
 #include <memory>
 
 static NSString *stringOf(const std::string &s) {
@@ -179,7 +179,7 @@ static void clearStack(UIStackView *s) {
     for (UIView *v in s.arrangedSubviews) [v removeFromSuperview];
 }
 
-typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSettings, YYExpand };
+typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSettings, YYExpand, YYWords, YYRevise };
 @interface YuyanKeyboard : UIInputViewController
 @end
 
@@ -189,6 +189,13 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     std::vector<yuyan::Candidate> _choices;
     std::vector<yuyan::Text> _sounds;
     yuyan::Composition _draft;
+    yuyan::Terminology _terms;
+    yuyan::WordMemory _learned;
+    yuyan::Revision _revision;
+    std::vector<yuyan::Candidate> _alternatives;
+    std::string _sound;
+    unsigned _groups;
+    BOOL _learning,_pair,_confirmForget;
     std::string _previous;
     UIStackView *_strip,*_body;
     YYLandscape *_scene;
@@ -211,6 +218,8 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     _private=[prefs boolForKey:@"private"];
     _large=[prefs boolForKey:@"large"];
     _noSuggestions=[prefs boolForKey:@"noSuggestions"];
+    _learning=[prefs boolForKey:@"learnSelections"];
+    _groups=(unsigned)[prefs integerForKey:@"termGroups"]&7;
     _skin=[prefs integerForKey:@"skin"];
     if(_skin<0 || _skin>=(NSInteger)skinNames().count)_skin=0;
     _strip=[UIStackView new]; _strip.axis=UILayoutConstraintAxisVertical;
@@ -241,7 +250,7 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
         [layout.trailingAnchor constraintEqualToAnchor:guide.trailingAnchor constant:-3],
         [layout.bottomAnchor constraintEqualToAnchor:guide.bottomAnchor constant:-5]
     ]];
-    NSArray *names=@[@"pinyin.yym",@"joins.bin",@"syllables.txt",@"follow.tsv",@"qwen-context.tsv",@"symbols.tsv"];
+    NSArray *names=@[@"pinyin.yym",@"joins.bin",@"syllables.txt",@"follow.tsv",@"qwen-context.tsv",@"symbols.tsv",@"pairs.bin",@"triples.bin"];
     NSMutableArray *blocks=[NSMutableArray array];
     for(NSString *name in names) {
         NSData *block=asset(name);
@@ -249,11 +258,15 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
         [blocks addObject:block];
     }
     _assets=blocks.copy;
+    NSData *terms=asset(@"terms.tsv");
+    if(terms.length)_terms.load(yuyan::View(static_cast<const char *>(terms.bytes),terms.length));
     if(_assets.count==names.count) {
         auto bytes=[](NSData *d){return yuyan::View(static_cast<const char *>(d.bytes),d.length);};
         try {
             _decoder=std::make_unique<yuyan::Decoder>(bytes(_assets[0]),bytes(_assets[1]),
                 bytes(_assets[2]),bytes(_assets[3]),bytes(_assets[4]),bytes(_assets[5]));
+            _decoder->loadLanguage(bytes(_assets[6]));
+            _decoder->loadTriples(bytes(_assets[7]));
         }catch(const std::exception &) { _decoder.reset(); }
     }
 }
@@ -281,7 +294,7 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     if(_height.constant!=next)_height.constant=next;
 }
 - (void)viewWillDisappear:(BOOL)animated {
-    [self stopDelete];[self reset];
+    [self stopDelete];[self reset];_learned.clear();
     [super viewWillDisappear:animated];
 }
 - (void)didReceiveMemoryWarning {
@@ -298,8 +311,10 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
 }
 - (void)startField {
     [self reset];
+    _confirmForget=NO;
     _document=self.textDocumentProxy.documentIdentifier.UUIDString;
     _sensitive=self.textDocumentProxy.isSecureTextEntry;
+    [self restoreWords];
     UIKeyboardType type=_fieldType=self.textDocumentProxy.keyboardType;
     _latin=_sensitive || !_decoder || type==UIKeyboardTypeEmailAddress || type==UIKeyboardTypeURL ||
            type==UIKeyboardTypeASCIICapable;
@@ -308,7 +323,18 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     _upper=_caps=NO;
     [self render];
 }
+- (void)restoreWords {
+    _learned.clear();
+    if(!_learning || _private || _sensitive)return;
+    NSString *data=[NSUserDefaults.standardUserDefaults stringForKey:@"selectedWords"];
+    if(data.length)_learned.restore(data.UTF8String);
+}
+- (void)clearRevision {
+    _revision.clear();_alternatives.clear();_sound.clear();_pair=NO;
+    if(_page==YYRevise)_page=YYType;
+}
 - (void)reset {
+    [self clearRevision];
     _draft.clear(); _previous.clear(); _choices.clear(); _sounds.clear();
     if(_decoder)_decoder->clearPath();
     if(_page==YYExpand)_page=YYType;
@@ -340,6 +366,8 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     if([act isEqualToString:@"undoTone"])b.accessibilityLabel=@"撤回最后一个指定音节";
     if([act isEqualToString:@"clear"])b.accessibilityLabel=@"清空拼音和联想";
     if([act isEqualToString:@"more"])b.accessibilityLabel=_page==YYExpand?@"收起候选":@"展开候选";
+    if([act isEqualToString:@"revise"])b.accessibilityHint=@"选择一个字，可更换同音字、相邻词或九键读音";
+    if([act isEqualToString:@"revised"])b.accessibilityHint=@"保留修改并回到候选，尚未上屏";
     if([act isEqualToString:@"globe"]) {
         [b setImage:[UIImage systemImageNamed:@"globe"] forState:UIControlStateNormal];
         b.tintColor=rgb(c.ink);b.accessibilityLabel=@"切换输入法";
@@ -359,7 +387,7 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     [_body addArrangedSubview:row];return row;
 }
 - (void)add:(UIStackView *)row title:(NSString *)title id:(NSString *)key {
-    BOOL text=[key hasPrefix:@"type:"] || [key hasPrefix:@"literal:"] || [key hasPrefix:@"pick:"];
+    BOOL text=[key hasPrefix:@"type:"] || [key hasPrefix:@"literal:"] || [key hasPrefix:@"pick:"] || [key hasPrefix:@"swap:"];
     NSInteger kind=([key isEqualToString:@"enter"] || [key isEqualToString:@"accept"])?2:(text?0:1);
     CGFloat size=title.length>1 ? (text?17:14) : 21;
     [row addArrangedSubview:[self button:title action:key size:size kind:kind]];
@@ -446,7 +474,14 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     [self stopDelete];clearStack(_body);
     if(_page==YYType) {
         if(!_latin && _nine)[self keypad];else [self letters];
-    }else if(_page==YYExpand) {
+    }else if(_page==YYExpand || _page==YYRevise) {
+        BOOL editing=_page==YYRevise;
+        if(editing && _alternatives.empty()){
+            UIStackView *r=[self row];
+            [self add:r title:@"没有其他候选，返回键盘" id:@"revised"];
+            return;
+        }
+        const auto &choices=editing?_alternatives:_choices;
         UIScrollView *scroll=[UIScrollView new];
         [_body addArrangedSubview:scroll];
         UIStackView *list=[UIStackView new];
@@ -460,18 +495,19 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
             [list.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor],
             [list.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor]
         ]];
-        for(size_t i=0;i<_choices.size();) {
+        for(size_t i=0;i<choices.size();) {
             UIStackView *r=[UIStackView new];r.spacing=4;r.distribution=UIStackViewDistributionFillEqually;
             [list addArrangedSubview:r];[r.heightAnchor constraintEqualToConstant:41].active=YES;
             // Size each row for its longest suggestion. A single-character
             // alternative must not squeeze the next full sentence into 1/4.
-            size_t limit=4;
-            for(size_t j=0;j<limit && i<_choices.size();++j,++i) {
-                size_t bytes=_choices[i].text.size();
-                size_t fit=bytes>18?1:bytes>9?2:4;
+            size_t limit=editing && !_pair?7:4;
+            for(size_t j=0;j<limit && i<choices.size();++j,++i) {
+                size_t bytes=choices[i].text.size();
+                size_t fit=bytes>18?1:bytes>9?2:bytes==3?7:4;
                 if(j>=fit)break;
                 limit=std::min(limit,fit);
-                [self add:r title:stringOf(_choices[i].text) id:[NSString stringWithFormat:@"pick:%zu",i]];
+                NSString *action=[NSString stringWithFormat:editing?@"swap:%zu":@"pick:%zu",i];
+                [self add:r title:stringOf(choices[i].text) id:action];
             }
         }
         return;
@@ -508,7 +544,33 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
         [self add:r title:_noSuggestions?@"联想 关":@"联想 开" id:@"suggest"];
         r=[self row];
         [self add:r title:_large?@"标准高度":@"加高键盘" id:@"large"];
-        [self add:r title:@"清除本次记忆" id:@"forget"];
+        [self add:r title:@"词库与学习" id:@"words"];
+        return;
+    }else if(_page==YYWords) {
+        UIStackView *r=[self row];
+        NSArray *names=@[@"科技",@"办公",@"工程"];
+        for(unsigned i=0;i<3;++i){
+            BOOL enabled=(_groups&(1u<<i))!=0;
+            NSString *label=[NSString stringWithFormat:@"%@ %@",names[i],enabled?@"开":@"关"];
+            UIButton *b=[self button:label action:[NSString stringWithFormat:@"term:%u",i] size:16 kind:enabled?2:0];
+            if(enabled)b.accessibilityTraits|=UIAccessibilityTraitSelected;
+            b.enabled=_terms.size()>0;
+            [r addArrangedSubview:b];
+        }
+        r=[self row];
+        NSString *status=_private?@"隐私模式中 · 个人学习已暂停":_learning?
+            [NSString stringWithFormat:@"个人学习  开  ·  已记 %zu 个词",_learned.size()]:@"个人学习  关";
+        UIButton *learn=[self button:status action:@"learn" size:15 kind:(_learning && !_private)?2:1];
+        learn.enabled=!_private;
+        [r addArrangedSubview:learn];
+        UILabel *hint=[UILabel new];hint.numberOfLines=2;hint.textAlignment=NSTextAlignmentCenter;
+        hint.font=[UIFont systemFontOfSize:13 weight:UIFontWeightRegular];
+        auto c=colors(_skin,self.traitCollection);
+        hint.backgroundColor=rgb(c.board);hint.textColor=rgb(c.ink);
+        hint.text=@"开启后仅在本机保存点选的 2–6 字词，最多 256 条。\n关闭后保留记录，可在下方清除。";
+        [_body addArrangedSubview:hint];
+        r=[self row];
+        [self add:r title:_confirmForget?@"确认清除本次记忆及本机已学词":@"清除选词记忆" id:@"forget"];
         return;
     }else{
         NSArray *rows=_page==YYNumber?@[@[@"1",@"2",@"3",@"+"],@[@"4",@"5",@"6",@"-"],@[@"7",@"8",@"9",@"0"]]:
@@ -575,6 +637,10 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     UIStackView *line=[self scrollRow:33];
     if(_page==YYExpand)[self chip:line text:@"" action:@"globe" primary:NO size:15];
     [self chip:line text:@"×" action:@"clear" primary:NO size:19];
+    if(!_choices.empty() && yuyan::Revision::available(_draft.code,_draft.locked,_choices.front())){
+        [self chip:line text:@"纠错" action:@"revise" primary:_revision.changed() size:14];
+        if(_revision.changed())[self chip:line text:@"还原" action:@"original" primary:NO size:14];
+    }
     _reading=[self chip:line text:[self reading] action:@"end" primary:NO size:14];
     if(!_draft.locked.empty()) {
         auto lock=_draft.locked;
@@ -586,17 +652,52 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     [self chip:line text:@"←" action:@"prevKey" primary:NO size:18];
     [self chip:line text:@"→" action:@"nextKey" primary:NO size:18];
 }
+- (void)renderRevisionStrip {
+    UIStackView *tools=[self scrollRow:37];
+    [self chip:tools text:@"" action:@"globe" primary:NO size:15];
+    [self chip:tools text:@"还原" action:@"original" primary:NO size:15];
+    if(_revision.canUndo())[self chip:tools text:@"撤销" action:@"undoEdit" primary:NO size:15];
+    [self chip:tools text:@"完成" action:@"revised" primary:YES size:15];
+
+    // Keep the selected character in view after every edit. Page by five
+    // on narrow screens without losing the position in a long sentence.
+    UIStackView *chars=[self scrollRow:38];
+    size_t focus=_revision.index(),first=focus/5*5,count=_revision.count();
+    if(first)[self chip:chars text:@"‹" action:[NSString stringWithFormat:@"char:%zu",first-1] primary:NO size:21];
+    for(size_t i=first;i<std::min(first+5,count);++i){
+        NSString *label=stringOf(_revision.preview().text.substr(i*3,3));
+        UIButton *b=[self chip:chars text:label action:[NSString stringWithFormat:@"char:%zu",i] primary:i==focus size:19];
+        b.accessibilityLabel=[NSString stringWithFormat:@"第 %zu 字，%@",i+1,label];
+        if(i==focus)b.accessibilityTraits|=UIAccessibilityTraitSelected;
+    }
+    if(first+5<count)[self chip:chars text:@"›" action:[NSString stringWithFormat:@"char:%zu",first+5] primary:NO size:21];
+    UIStackView *sounds=[self scrollRow:36];
+    if(count>1){
+        NSString *title=[@"换词 · " stringByAppendingString:stringOf(_revision.selected(true))];
+        [self chip:sounds text:title action:@"pair" primary:_pair size:14];
+    }
+    if(_sound.empty())_sound=_revision.reading();
+    for(const auto &s:_revision.sounds(*_decoder)){
+        [self chip:sounds text:stringOf(s) action:[@"sound:" stringByAppendingString:stringOf(s)] primary:!_pair && _sound==s size:15];
+    }
+    _alternatives=_revision.options(*_decoder,_sound,_pair);
+}
 - (void)renderStrip {
     [self.view setNeedsLayout];
     _reading=nil;
     clearStack(_strip);
     _choices.clear();
     _sounds.clear();
+    if(_revision.active() && !_revision.matches(_draft.code,_draft.locked))[self clearRevision];
     UIButton *enter=(UIButton *)[_body viewWithTag:431];
     [enter setTitle:[self enterLabel] forState:UIControlStateNormal];
     if(!_draft.code.empty() && _decoder) {
         try {
+            if(_page==YYRevise && _revision.active()){[self renderRevisionStrip];return;}
             _choices=_decoder->lookup(_draft.code,_draft.locked,_previous,(int)_hour,!_private);
+            _terms.apply(*_decoder,_draft.code,_draft.locked,_groups,_choices);
+            _learned.rank(_draft.code,_choices,_learning && !_private && !_sensitive);
+            _revision.promote(_choices);
             _sounds=_decoder->tones(_draft.remaining());
             [self renderPreedit];
             UIStackView *line=[self scrollRow:39];
@@ -608,6 +709,12 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
         }catch(const std::exception &){
             _decoder.reset();_latin=YES;[self reset];[self renderStrip];[self renderKeys];return;
         }
+    }else if(_page==YYWords){
+        UIStackView *line=[self scrollRow:42];
+        [self chip:line text:@"" action:@"globe" primary:NO size:15];
+        [self chip:line text:@"返回设置" action:@"settings" primary:NO size:15];
+        [self chip:line text:@"完成" action:@"home" primary:YES size:15];
+        [self chip:line text:@"收起" action:@"hide" primary:NO size:15];
     }else if(_page==YYSettings){
         UIStackView *line=[self scrollRow:42];
         [self chip:line text:@"" action:@"globe" primary:NO size:15];
@@ -666,21 +773,29 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     }else _previous.clear();
     [self.textDocumentProxy insertText:value];
 }
-- (void)choose:(size_t)i {
+- (void)choose:(size_t)i tapped:(BOOL)manual {
     if(i>=_choices.size())return;
     auto w=_choices[i];
-    if(!_private && !_sensitive && w.used==_draft.code.size() && i>0)
-        _decoder->remember(_draft.code,w.text);
+    auto input=_draft.code;
+    NSString *document=_document;
     _draft.consume(w.used);
     _decoder->clearPath();
     [self insert:stringOf(w.text) associate:YES];
+    // insertText: has no acceptance result. Require a deliberate tap, no
+    // document change during insertion, and the same non-sensitive field.
+    if(manual && _decoder && !_private && !_sensitive && !self.textDocumentProxy.isSecureTextEntry &&
+       document && [document isEqualToString:self.textDocumentProxy.documentIdentifier.UUIDString]){
+        if(i>0 && w.used==input.size())_decoder->remember(input,w.text);
+        if(_learned.record(input,w,_learning))
+            [NSUserDefaults.standardUserDefaults setObject:stringOf(_learned.encode()) forKey:@"selectedWords"];
+    }
     if(_page==YYExpand){_page=YYType;[self render];}else [self renderStrip];
 }
 - (void)raw {
     NSString *s=stringOf(_draft.code);[self reset];[self insert:s associate:NO];[self render];
 }
 - (void)accept {
-    while(!_draft.code.empty() && !_choices.empty())[self choose:0];
+    while(!_draft.code.empty() && !_choices.empty())[self choose:0 tapped:NO];
     if(!_draft.code.empty())[self raw];
 }
 - (void)deleteOne {
@@ -709,6 +824,31 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
 - (void)stopDelete { [_repeater invalidate];_repeater=nil; }
 - (void)tap:(UIButton *)sender {
     NSString *key=sender.accessibilityIdentifier;
+    if(![key isEqualToString:@"forget"])_confirmForget=NO;
+    if([key isEqualToString:@"revise"]){
+        if(!_decoder || _choices.empty())return;
+        if(!_revision.active() && !_revision.begin(_draft.code,_draft.locked,_choices.front()))return;
+        _page=YYRevise;_pair=NO;_sound.clear();[self render];return;
+    }
+    if([key isEqualToString:@"original"]){[self clearRevision];[self render];return;}
+    if(_page==YYRevise){
+        if([key isEqualToString:@"revised"]){
+            _page=YYType;
+            if(!_revision.changed())[self clearRevision];
+        }else if([key hasPrefix:@"char:"]){
+            _revision.select((size_t)[key substringFromIndex:5].integerValue);
+        }else if([key isEqualToString:@"undoEdit"]){
+            _revision.undo();
+        }else if([key hasPrefix:@"swap:"]){
+            size_t index=(size_t)[key substringFromIndex:5].integerValue;
+            if(index<_alternatives.size())_revision.replace(_alternatives[index],_pair);
+        }else if([key isEqualToString:@"pair"]){
+            _pair=!_pair;[self render];return;
+        }else if([key hasPrefix:@"sound:"]){
+            _sound=[key substringFromIndex:6].UTF8String;_pair=NO;[self render];return;
+        }
+        _pair=NO;_sound.clear();[self render];return;
+    }
     if([key hasPrefix:@"type:"]) {
         NSString *s=[key substringFromIndex:5];
         if(_latin || !_decoder || _sensitive) {
@@ -720,7 +860,7 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
         }
         return;
     }
-    if([key hasPrefix:@"pick:"]){[self choose:(size_t)[key substringFromIndex:5].integerValue];return;}
+    if([key hasPrefix:@"pick:"]){[self choose:(size_t)[key substringFromIndex:5].integerValue tapped:YES];return;}
     if([key hasPrefix:@"tone:"]){
         auto value=std::string([key substringFromIndex:5].UTF8String);
         if(_draft.pin(value))[self render];return;
@@ -728,7 +868,7 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     if([key hasPrefix:@"link:"]){[self insert:[key substringFromIndex:5] associate:YES];[self renderStrip];return;}
     if([key hasPrefix:@"literal:"]){[self accept];[self insert:[key substringFromIndex:8] associate:NO];[self renderStrip];return;}
     if([key isEqualToString:@"space"]){
-        if(!_choices.empty())[self choose:0];
+        if(!_choices.empty())[self choose:0 tapped:NO];
         else if(!_draft.code.empty())[self raw];
         else {[self insert:@" " associate:NO];[self renderStrip];}
         return;
@@ -775,6 +915,18 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     else if([key isEqualToString:@"mark"])_page=YYSymbol;
     else if([key isEqualToString:@"emoji"])_page=YYEmoji;
     else if([key isEqualToString:@"settings"])_page=_page==YYSettings?YYType:YYSettings;
+    else if([key isEqualToString:@"words"])_page=YYWords;
+    else if([key hasPrefix:@"term:"]){
+        NSInteger bit=[key substringFromIndex:5].integerValue;
+        if(bit>=0 && bit<3){
+            _groups^=1u<<bit;[prefs setInteger:_groups forKey:@"termGroups"];
+        }
+    }else if([key isEqualToString:@"learn"]){
+        if(!_private && !_sensitive){
+            _learning=!_learning;[prefs setBool:_learning forKey:@"learnSelections"];
+            [self restoreWords];
+        }
+    }
     else if([key isEqualToString:@"left"] || [key isEqualToString:@"right"]) {
         [self.textDocumentProxy adjustTextPositionByCharacterOffset:[key isEqualToString:@"left"]?-1:1];
     }else if([key isEqualToString:@"nine"] || [key isEqualToString:@"full"]){
@@ -782,12 +934,17 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
         [prefs setBool:_nine forKey:@"nine"];
     }else if([key isEqualToString:@"privacy"]){
         _private=!_private;[prefs setBool:_private forKey:@"private"];if(_decoder)_decoder->forget();
+        [self restoreWords];
     }else if([key isEqualToString:@"suggest"]){
         _noSuggestions=!_noSuggestions;[prefs setBool:_noSuggestions forKey:@"noSuggestions"];
     }else if([key isEqualToString:@"large"]){
         _large=!_large;[prefs setBool:_large forKey:@"large"];[self.view setNeedsLayout];
     }else if([key isEqualToString:@"forget"]){
-        if(_decoder)_decoder->forget();_page=YYType;
+        if(!_confirmForget){_confirmForget=YES;[self render];return;}
+        _confirmForget=NO;
+        if(_decoder)_decoder->forget();
+        _learned.clear();[prefs removeObjectForKey:@"selectedWords"];
+        _page=YYSettings;
     }else _page=YYType;
     [self render];
 }

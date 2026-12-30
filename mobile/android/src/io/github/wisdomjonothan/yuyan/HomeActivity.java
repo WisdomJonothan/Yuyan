@@ -114,6 +114,19 @@ public final class HomeActivity extends Activity {
     private void inputPicker(){
         ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showInputMethodPicker();
     }
+    private String versionName(){
+        try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}
+        catch(android.content.pm.PackageManager.NameNotFoundException e){return "";}
+    }
+    private void clearLearning(){
+        new AlertDialog.Builder(this).setTitle("清除选词记忆？")
+            .setMessage("清除本机长期学习和本次运行的选词记忆。置顶词和快捷短语会保留。")
+            .setNegativeButton("取消",null).setPositiveButton("清除",(d,w)->{
+                getSharedPreferences("learned",MODE_PRIVATE).edit().clear().apply();
+                prefs.edit().putInt("resetVersion",prefs.getInt("resetVersion",0)+1).apply();
+                notifyUser("已清除选词记忆");
+            }).show();
+    }
     protected void onCreate(Bundle saved){
         super.onCreate(saved);
         prefs=getSharedPreferences("settings",Context.MODE_PRIVATE);
@@ -138,7 +151,7 @@ public final class HomeActivity extends Activity {
         button(setup,"1   打开系统键盘设置",true,()->startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)));
         button(setup,"2   选择语燕拼音",false,this::inputPicker);
         LinearLayout test=card("试打一下");
-        text(test,"打 nihao 或九键 64426 选「你好」。滑动空格修改拼音。九键可以依次点 ni、hao 限定读音。",14,QUIET,false,7);
+        text(test,"打 nihao 或九键 64426 选「你好」。滑动空格修改拼音。长句里有错字时，点「纠音」或「改字」，选中要换的字再挑候选。点「完成」检查整句，确认后再上屏。",14,QUIET,false,7);
         EditText field=new EditText(this);field.setHint("在这里试打");field.setTextColor(INK);
         field.setHintTextColor(QUIET);field.setTextSize(18);field.setSaveEnabled(false);
         field.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
@@ -183,6 +196,17 @@ public final class HomeActivity extends Activity {
             if(index>=0)prefs.edit().putInt("hand",index).apply();
         });
         text(settings,"支持常规竖屏手机。侧栏可直接换手或恢复全宽。键盘偏好在下次打开键盘时应用。",14,QUIET,false,6);
+        LinearLayout terms=card("专业词库");
+        text(terms,"只打开常用领域。两种键盘都能打全拼或每个字的首字母。完整术语可排第一，简拼和句中术语需留意候选栏。",14,QUIET,false,7);
+        toggle(terms,"科技  ·  深度学习", "tech",false);
+        toggle(terms,"办公  ·  会议纪要", "office",false);
+        toggle(terms,"工程  ·  机械设计", "engineering",false);
+        text(terms,"试试输入 sdxx 或九键 7399，再点「深度学习」。也可以在整句中打全拼。",14,QUIET,false,8);
+        LinearLayout learn=card("个人学习");
+        toggle(learn,"在本机长期记住选词","learnWords",false);
+        text(learn,"默认关闭。开启后，只记录手动点选并成功上屏的 2–6 字中文短词和对应键码，每条最多 24 键。同一种键盘再次输入相同编码时，最近选过的词如果还在候选中，就会排到首位。",14,QUIET,false,8);
+        text(learn,"最多 256 条，明文保存在本机。隐私模式、密码框及要求停用个性化的应用不读写这些记录。关闭开关会暂停使用，已有记录可单独清除。",14,QUIET,false,8);
+        button(learn,"清除选词记忆",false,this::clearLearning);
         LinearLayout custom=card("快捷短语");
         text(custom,"26 键输入 orq、osj、oxq 可选日期、时间、星期。每行用空格隔开缩写和短语。例如保存 wdr 我到了，九键打 937 也可点选。",14,QUIET,false,6);
         phrases=new EditText(this);phrases.setText(prefs.getString("phrases",""));
@@ -212,7 +236,7 @@ public final class HomeActivity extends Activity {
         LinearLayout about=card("离线与隐私");
         text(about,"本版使用本地词典和联想数据，无联网权限。自定义短语和置顶词仅存储在本机。隐私模式暂停联想、记忆和个人短语，系统标记的密码框自动切换为英文或数字。",14,QUIET,false,8);
         text(about,"长按字母输入数字或符号，空格左右滑动移动光标。键盘顶部可切换九键和 26 键，长按「中/英」切换系统输入法。",14,QUIET,false,10);
-        text(about,"语燕 0.1.3   ·   GPL-3.0\n词库由雾凇拼音、万象词频与语燕短语编译。",13,QUIET,false,12);
+        text(about,"语燕 "+versionName()+"   ·   GPL-3.0\n词库由雾凇拼音、万象词频与语燕短语编译。",13,QUIET,false,12);
         button(about,"开源项目与许可",false,()->{
             try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/WisdomJonothan/Yuyan")));}
             catch(android.content.ActivityNotFoundException ignored){}

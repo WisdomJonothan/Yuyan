@@ -100,7 +100,7 @@ public class TestDecoder {
         String original=signature(d.lookup(code,"",""));
         List<Decoder.Correction> edits=d.corrections(code,"","");
         ensure(!edits.isEmpty()&&edits.size()<=6,"local choices");
-        boolean found=false;
+        boolean found=d.lookup(code,"","").get(0).text.equals("中午吃什么");
         Set<String> previews=new HashSet<>();
         for(Decoder.Correction c:edits) {
             ensure(!c.from.equals(c.to) && Decoder.digits(c.to).equals(code.substring(c.start,c.end)),
@@ -112,15 +112,25 @@ public class TestDecoder {
             for(Decoder.Word w:results){
                 int offset=0;
                 boolean aligned=false;
-                for(String py:w.spelling.split("'")){
-                    if(offset==c.start&&py.equals(c.to))aligned=true;
-                    offset+=py.length();
+                String[] parts=w.spelling.split("'");
+                for(int j=0;j<parts.length;j++){
+                    if(offset==c.start&&(parts[j].equals(c.to)||
+                        (j+1<parts.length&&(parts[j]+"'"+parts[j+1]).equals(c.to))))aligned=true;
+                    offset+=parts[j].length();
                 }
                 ensure(aligned&&w.used==code.length()&&Decoder.digits(w.spelling).equals(code),
                         "exact local sound without completion or abbreviation");
             }
         }
         ensure(found,"mid-sentence reading");
+        String split=Decoder.digits("xianzai");
+        boolean boundary=false;
+        for(Decoder.Correction c:d.corrections(split,"","")){
+            if(!c.to.equals("xi'an"))continue;
+            Decoder.Word w=d.lookup(split,"","",c).get(0);
+            boundary=w.spelling.equals("xi'an'zai")&&w.text.equals("西安在")&&w.used==split.length();
+        }
+        ensure(boundary,"split one reading without changing the following character");
         ensure(signature(d.lookup(code,"","")).equals(original),"cancel restores ordinary candidates");
         ensure(signature(d.lookup("64426","","",edits.get(0))).equals(signature(d.lookup("64426","",""))),
                 "stale correction ignored");
@@ -180,7 +190,8 @@ public class TestDecoder {
                     local=best;
                     if(best==Integer.MAX_VALUE)absent++;
                     if(best!=1)for(Decoder.Correction c:d.corrections(digits,"","")){
-                        if(!c.to.equals(expected.get(c.start)))continue;
+                        String at=expected.get(c.start);
+                        if(at==null||!(c.to.equals(at)||c.to.equals(at+"'"+expected.get(c.start+at.length()))))continue;
                         local=Math.min(local,rank(d.lookup(digits,"","",c),target,digits.length()));
                     }
                     if(local==1)localFirst++;
@@ -204,6 +215,10 @@ public class TestDecoder {
             new FileInputStream(folder+"syllables.txt"),new FileInputStream(folder+"follow.tsv"));
         String file=args.length>=3?args[2]:"tests/typing.tsv";
         if(!Boolean.getBoolean("baseline"))d.loadContext(new FileInputStream("data/qwen-context.tsv"));
+        if(!Boolean.getBoolean("baseline")&&!Boolean.getBoolean("noLanguage")){
+            d.loadLanguage(map("data/pairs.bin"));
+            d.loadTriples(map("data/triples.bin"));
+        }
         for(int mode=0;mode<2;mode++){
             int n=0,p1=0,p5=0;
             List<Double> timings=new ArrayList<>();
@@ -243,6 +258,13 @@ public class TestDecoder {
         checkLocks(d);
         checkEdits(d);
         checkCorrections(d);
+        String crossing=Decoder.digits("womenmingtianzaigongsimenkoujian");
+        for(int length:new int[]{10,11,23,24,25,24,23,11,10}){
+            String keys=crossing.substring(0,length);
+            String reused=signature(d.lookup(keys,"",""));
+            d.clearPath();
+            ensure(reused.equals(signature(d.lookup(keys,"",""))),"threshold invalidation "+length);
+        }
         d.remember("huifu","恢复");
         ensure(d.lookup("huifu","","").get(0).text.equals("恢复"),"personal");
         d.forget();

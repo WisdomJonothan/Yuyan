@@ -30,6 +30,10 @@ with zipfile.ZipFile(build/"base.apk","a") as z:
         add(z,stage/name,"assets/"+name,name.endswith(".yym"))
     for name in ["symbols.tsv","joins.bin"]:
         add(z,out/"data"/name,"assets/"+name,True)
+    add(z,Path("data/terms.tsv"),"assets/terms.tsv")
+    add(z,Path("data/triples.bin"),"assets/triples.bin",True)
+    add(z,Path("data/pairs.bin"),"assets/pairs.bin",True)
     add(z,Path("data/qwen-context.tsv"),"assets/qwen-context.tsv")
+    add(z,Path("licenses/Apache-2.0.txt"),"assets/Apache-2.0.txt")
     add(z,Path("LICENSE"),"assets/LICENSE.txt")
     add(z,Path("NOTICE.md"),"assets/NOTICE.txt")

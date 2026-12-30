@@ -1,5 +1,17 @@
 [CmdletBinding()]
-param([string]$Qa, [string]$Apk="artifacts\Yuyan-0.1.3-Android-debug.apk")
+param(
+    [string]$Qa,
+    [string]$Apk="artifacts\Yuyan-0.1.4-Android-debug.apk",
+    [switch]$Replay,
+    [string]$Legacy
+)
+# For -Replay -Legacy pass the root of a v0.1.3 checkout or source archive.
+# Only its Java sources are read. Both APKs and all build outputs stay external.
+if($Legacy){
+    if(!$Replay){throw "-Legacy requires -Replay"}
+    $Legacy=(Resolve-Path -LiteralPath $Legacy).Path
+    if(!$PSBoundParameters.ContainsKey("Apk")){$Apk="artifacts\Yuyan-0.1.3-Android.apk"}
+}
 $ErrorActionPreference="Stop"
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try{
@@ -19,15 +31,18 @@ try{
             [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry("classes.jar"),"$Qa\lib\$($file.BaseName).jar",$true)
         }finally{$archive.Dispose()}
     }
-    $classes="$Qa\classes"
+    $test=if($Replay){"TouchReplay"}else{"KeyboardUiTest"}
+    $root=if($Legacy){Join-Path $Legacy "mobile\android\src"}else{"mobile\android\src"}
+    $classes=if($Legacy){"$Qa\replay-old"}elseif($Replay){"$Qa\replay-current"}else{"$Qa\classes"}
     New-Item -ItemType Directory -Path $classes -Force|Out-Null
-    $src=Get-ChildItem mobile\android\src -Recurse -Filter '*.java' | ForEach-Object {$_.FullName}
-    & $javac "-J-Duser.language=en" --release 11 -encoding UTF-8 -cp "$android;$Qa\lib\*" -d $classes @src mobile\tests\KeyboardUiTest.java
+    $src=Get-ChildItem -LiteralPath $root -Recurse -Filter '*.java' | ForEach-Object {$_.FullName}
+    & $javac "-J-Duser.language=en" --release 11 -encoding UTF-8 -cp "$android;$Qa\lib\*" -d $classes @src "mobile\tests\$test.java"
     if($LASTEXITCODE){throw "UI test compilation failed"}
     $props=@("-Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2","-Duser.language=en","-Dfile.encoding=UTF-8","-Dapk=$Apk")
+    if($Legacy){$props+="-Dlegacy=true"}
     if(Test-Path "$Qa\android-all-instrumented-9-robolectric-4913185-2-i7.jar"){
         $props+="-Drobolectric.dependency.dir=$Qa"
     }
-    & $java -Xmx640m "--add-opens=java.base/java.io=ALL-UNNAMED" @props -cp "$classes;$Qa\lib\*;$android" org.junit.runner.JUnitCore io.github.wisdomjonothan.yuyan.KeyboardUiTest
+    & $java -Xmx640m "--add-opens=java.base/java.io=ALL-UNNAMED" @props -cp "$classes;$Qa\lib\*;$android" org.junit.runner.JUnitCore "io.github.wisdomjonothan.yuyan.$test"
     if($LASTEXITCODE){throw "Android UI tests failed"}
 } finally { Pop-Location }

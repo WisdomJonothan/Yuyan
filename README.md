@@ -6,13 +6,21 @@
 
 离线拼音输入法，支持 Windows、安卓九键和 26 键，提供 iPhone 键盘扩展源码。
 
-[下载 0.1.3](https://github.com/WisdomJonothan/Yuyan/releases/tag/v0.1.3) · [上手指南](docs/quickstart.md) · [性能实测](docs/benchmarks.md) · [隐私](docs/privacy.md) · [构建](docs/build.md)
+[下载 0.1.4](https://github.com/WisdomJonothan/Yuyan/releases/tag/v0.1.4) · [上手指南](docs/quickstart.md) · [性能实测](docs/benchmarks.md) · [隐私](docs/privacy.md) · [构建](docs/build.md)
 
 </div>
 
-## 0.1.3 · 九键打错一个音，不用从头再来
+## 0.1.4 · 整句只错一个字，就改这一个字
 
-九键想打「高铁站」，出现了「高铁线」？安卓点「纠音」，把第三个音节 xian 改成 zhan，查看重新组合的整句再确认。Windows 与安卓还能通过文件交换快捷短语。[试打步骤](docs/preview.md) · [版本说明](docs/0.1.3.md)
+打「帮我带杯咖啡」时，第四个字变成「被」？Windows 点对应拼音，选「杯」，其他字保留。安卓 26 键点「改字」、九键点「纠音」，iPhone 键盘点「纠错」。确认前可以撤销。
+
+| Windows 定位到错字 | 改完再确认 |
+| --- | --- |
+| ![选择杯](docs/edit.png) | ![整句确认](docs/corrected.png) |
+
+**三个可开关的词库**共 664 条，覆盖科技、办公和工程。打开科技后，输入 `sdxx` 或九键 `7399` 选「深度学习」。简拼保留原首选。另可主动开启本机学习，记住常用短词，最多 256 条，能暂停、能清除。
+
+[词库与学习设置](docs/screen5.png) · [安卓逐字替换](docs/edit-character.png) · [试打步骤](docs/preview.md) · [版本说明](docs/0.1.4.md)
 
 | 安卓九键 · 星湾 | 安卓 26 键 · 云岫 |
 | --- | --- |
@@ -22,15 +30,19 @@
 
 [星湾竖排](docs/screen4-orbit-vertical.png) · [暮紫大字](docs/screen4-violet.png) · [青瓷全键](docs/celadon-letters.png) · [暮紫九键](docs/violet-nine.png) · [局部纠音](docs/correct-reading.png)
 
-在另留的 1,000 条普通话短句上，逐键输入整句，比较最后一键后的第一候选。Windows 关闭实时模型，手机没有手选读音。两版使用相同词库。
+## 能少打多少次
 
-| 整句首选正确 | 上一公开版 | 0.1.3 | 多打对 |
+安卓两种布局共 14 个模拟任务，点击 **195 → 157**。省下的 38 次里，36 次来自两个工作词的简拼。Windows 60 个指定工作词，在已知较短输入路径的条件下，操作 **437 → 305**。任务固定，未测真人速度。
+
+另留 1,500 条 11–15 字的公开句子，逐键输入，不启用专业词库、个性化或实时模型。最后一列按整句首选与目标的最少单字增删改估计，不能直接换算成按键数。
+
+| 输入方式 | 首选正确 0.1.3 → 0.1.4 | 前五命中 | 每百字需改动 |
 | --- | ---: | ---: | ---: |
-| 手机九键 | 391 | 468 | 77 |
-| 手机 26 键 | 619 | 655 | 36 |
-| Windows 全拼 | 649 | 655 | 6 |
+| 手机九键 | 479 → 522 | 793 → 871 | 17.60 → 15.21 |
+| 手机 26 键 | 787 → 838 | 1,177 → 1,220 | 7.89 → 6.88 |
+| Windows 全拼 | 761 → 765 | 803 → 807 | 8.30 → 8.22 |
 
-安卓和 iOS 解码核心逐组计数一致。样本排除了多音字，真人输入速度和纠错次数仍需验证。[查看前五命中、退步的题和复测方法](docs/benchmarks.md)
+九键长句首选仍只有 34.8%。[新样本、操作明细和退步的例子](docs/evaluation-014.md) · [技术路线与取舍](docs/design.md)
 
 ### 同一个 huifu，在不同语境下选不同的词
 
@@ -41,18 +53,16 @@
   <img src="docs/candidate-dark.png" alt="深色候选窗，语境选词将恢复排在首位" width="400">
 </p>
 
-另一组 500 句中，九键有 109 句的目标排在第 2–5 项，还有 80 句翻完候选也找不到。两类问题的处理方法不同。见[如何减少重打、保留工作词汇和验证实际收益](docs/product.md)。
-
-## 下载 0.1.3
+## 下载 0.1.4
 
 | 平台 | 下载 | 开始使用 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [安装程序 · 21.3 MB](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.3/Yuyan-0.1.3-Windows-x64-Setup.exe) | 需要简体中文语言和管理员授权。安装后按 Win + 空格选择语燕 |
-| Windows 免注册试打 | [便携包 · 21.0 MB](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.3/Yuyan-0.1.3-Windows-x64-Portable.zip) | 解压运行 Yuyan.exe。仅在试打页输入，不注册系统输入法 |
-| Android 8.0+ | [签名 APK · 34.2 MB](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.3/Yuyan-0.1.3-Android.apk) | 打开引导页，在系统设置启用后选为键盘。[安卓说明](docs/android.md) |
-| iOS 15+ 开发版 | [Xcode 源码与词库 · 15.7 MB](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.3/Yuyan-0.1.3-iOS-Source.zip) | 需在 Mac 上用 Xcode 构建、签名。尚无可直接安装的 IPA。[iPhone 说明](docs/ios.md) |
+| Windows 10 / 11 x64 | [安装程序 · 24.3 MB](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.4/Yuyan-0.1.4-Windows-x64-Setup.exe) | 需要简体中文语言和管理员授权。安装后按 Win + 空格选择语燕 |
+| Windows 免注册试打 | [便携包 · 24.1 MB](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.4/Yuyan-0.1.4-Windows-x64-Portable.zip) | 解压运行 Yuyan.exe。仅在试打页输入，不注册系统输入法 |
+| Android 8.0+ | [签名 APK · 38.3 MB](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.4/Yuyan-0.1.4-Android.apk) | 打开引导页，在系统设置启用后选为键盘。[安卓说明](docs/android.md) |
+| iOS 15+ 开发版 | [Xcode 源码与词库 · 18.7 MB](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.4/Yuyan-0.1.4-iOS-Source.zip) | 需在 Mac 上用 Xcode 构建、签名。尚无可直接安装的 IPA。[iPhone 说明](docs/ios.md) |
 
-请核对 [0.1.3 校验清单](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.3/SHA256SUMS.txt)。Windows 安装程序没有 Authenticode 签名，系统可能提示未知发布者。安卓沿用 0.1.0 的包名和签名。首次试用建议保留原输入法。Windows 便携包单独保存设置，可与系统版同时运行。
+请核对 [0.1.4 校验清单](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.4/SHA256SUMS.txt)。Windows 安装程序没有 Authenticode 签名，系统可能提示未知发布者。安卓沿用 0.1.0 的包名和签名。首次试用建议保留原输入法。Windows 便携包单独保存设置，可与系统版同时运行。
 
 升级 Windows 版后，若之前打开的应用无法输入，先保存内容，再完全退出并重新打开应用。[升级说明](docs/0.1.2.md)
 
@@ -64,7 +74,7 @@
 
 两种布局都支持滑动空格修改正在输入的拼音，改中间一个字母时可保留末尾。九键能连续指定读音，也能逐个撤销。安卓另有局部纠音、分词、置顶、单手模式、编辑面板和快捷短语。截图来自安卓 API 35 原生绘制测试。
 
-手机内置约 51.7 万条词典记录和约 0.9 MB 的预计算 Qwen 联想表。整套输入流程可离线使用，手机不会加载 0.6B 权重。安卓没有申请联网权限，iOS 键盘无需完全访问。安卓已通过模拟框架测试，尚缺真机长时间验证。iOS 只验证过解码核心、静态语法和工程结构，尚未在 Apple SDK 上构建。
+手机内置约 51.7 万条词典记录、约 0.9 MB 的预计算 Qwen 联想表和约 4 MB 的二字、三字搭配表。整套输入流程可离线使用，手机不会加载 0.6B 权重。安卓没有申请联网权限，iOS 键盘无需完全访问。安卓已通过模拟框架测试，尚缺真机长时间验证。iOS 只验证过解码核心、静态语法和工程结构，尚未在 Apple SDK 上构建。
 
 ## 电脑输入
 

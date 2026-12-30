@@ -16,13 +16,13 @@ using Microsoft.Win32;
 
 [assembly:AssemblyTitle("语燕拼音安装程序")]
 [assembly:AssemblyProduct("语燕拼音")]
-[assembly:AssemblyVersion("0.1.3.0")]
+[assembly:AssemblyVersion("0.1.4.0")]
 
 namespace Yuyan;
 
 internal static class Setup
 {
-    internal const string Version="0.1.3";
+    internal const string Version="0.1.4";
     private const string Uninstall=@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Yuyan";
     private const string RunPath=@"Software\Microsoft\Windows\CurrentVersion\Run";
     private static readonly string Home=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Yuyan");

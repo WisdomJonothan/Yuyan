@@ -24,6 +24,11 @@ try {
     $target = if ($Console) {"exe"} else {"winexe"}
     $files = @(Get-ChildItem src -Filter *.cs | ForEach-Object { $_.FullName }) + $Extra
     $options = @()
+    if (!$Setup) {
+        $options += "/resource:data\terms.tsv,Yuyan.Terms.tsv"
+        $options += "/resource:data\pairs.bin,Yuyan.Pairs.bin"
+        $options += "/resource:data\triples.bin,Yuyan.Triples.bin"
+    }
     if ($PracticeOnly) {
         if($Entry -ne "Yuyan.Program" -or $Setup){throw "PracticeOnly requires the desktop app."}
         $options += "/define:YUYAN_PREVIEW"

@@ -77,6 +77,76 @@ public final class Decoder {
             }
         }
     }
+
+
+    // A fixed-size directory maps the first UTF-16 code unit to a sorted
+    // bucket. Only these shipped tables are mapped, never the user's typing.
+    private static final int TABLE_START=8+65537*4;
+    private static final int CONTEXT_MIN=11, LONG_DIGITS=24;
+    private ByteBuffer language, triples;
+    private static ByteBuffer table(ByteBuffer bytes,int stride,int magic)throws IOException{
+        ByteBuffer b=bytes.asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN);
+        int payload=b.limit()-TABLE_START;
+        if(payload<0 || payload%stride!=0 || b.getInt(0)!=magic || b.getInt(4)!=payload/stride)
+            throw new IOException("Bad context table");
+        int prev=0;
+        for(int i=0;i<=65536;i++){
+            int v=b.getInt(8+4*i);
+            if((i==0&&v!=0) || v<prev || v>b.getInt(4))throw new IOException("Bad context offset");
+            prev=v;
+        }
+        if(prev!=b.getInt(4))throw new IOException("Bad context length");
+        return b;
+    }
+    public void loadLanguage(ByteBuffer bytes) throws IOException {
+        language=table(bytes,4,0x31425959);clearPath();
+    }
+    public void loadTriples(ByteBuffer bytes) throws IOException {
+        triples=table(bytes,5,0x31545959);clearPath();
+    }
+    // Conditional and marginal log probabilities in sixteenths of a nat.
+    // A word already carries its dictionary frequency. Most of this score
+    // belongs to the join (including sentence start), not its internal pairs.
+    private double pair(char x,char y){
+        int a=language.getInt(8+4*x), b=language.getInt(12+4*x)-1;
+        while(a<=b){
+            int mid=(a+b)>>>1, off=TABLE_START+mid*4;
+            char c=language.getChar(off);
+            if(c<y)a=mid+1;
+            else if(c>y)b=mid-1;
+            else {
+                double cond=-(language.get(off+2)&255)/16.0, base=-(language.get(off+3)&255)/16.0;
+                if(y==2)return Math.max(-3,Math.min(3,cond-base))*.7;
+                return Math.max(-2,Math.min(4.5,cond-.5*base+2));
+            }
+        }
+        return -2;
+    }
+    private double fluency(String left,String word) {
+        double s=pair(left.isEmpty()?1:left.charAt(left.length()-1),word.charAt(0));
+        for(int j=1;j<word.length();j++)s+=pair(word.charAt(j-1),word.charAt(j))*.1;
+        return s*.7;
+    }
+    private double triple(char x,char y,char z){
+        if(triples==null)return 0;
+        int a=triples.getInt(8+4*x), b=triples.getInt(12+4*x)-1;
+        long key=((long)y<<16)|z;
+        while(a<=b){
+            int mid=(a+b)>>>1, off=TABLE_START+mid*5;
+            long ck=triples.getInt(off)&0xffffffffL;
+            if(ck<key)a=mid+1;
+            else if(ck>key)b=mid-1;
+            else return (triples.get(off+4)&255)/32.0;
+        }
+        return 0;
+    }
+    private double phraseFit(String left,String word){
+        int n=left.length();
+        if(n==0)return 0;
+        double s=triple(n>=2?left.charAt(n-2):1,left.charAt(n-1),word.charAt(0));
+        if(word.length()>=2)s+=triple(left.charAt(n-1),word.charAt(0),word.charAt(1));
+        return s;
+    }
     private double transition(Word left,String previous,String text){
         String prefix=left.text.isEmpty()?previous:left.text;
         if(prefix.isEmpty()||context.isEmpty())return 0;
@@ -229,10 +299,15 @@ public final class Decoder {
         public final int start,end,index;
         public final String from,to,text;
         private final String code,original;
+        private final Word replacement;
         private final double score;
         private Correction(String code,int index,int start,String from,String to,String original,String text,double score) {
-            this.code=code;this.index=index;this.start=start;this.end=start+from.length();
+            this(code,index,start,from,to,original,text,score,null);
+        }
+        private Correction(String code,int index,int start,String from,String to,String original,String text,double score,Word replacement) {
+            this.code=code;this.index=index;this.start=start;this.end=start+digits(from).length();
             this.from=from;this.to=to;this.original=original;this.text=text;this.score=score;
+            this.replacement=replacement;
         }
         // A local edit is a preference for keeping the surrounding text.
         // Still allow a new segmentation or an adjacent homophone to win.
@@ -303,8 +378,39 @@ public final class Decoder {
                 result.add(new Correction(code,c.index,c.start,c.from,c.to,best.text,top.text,top.score));
         }
         result.sort((a,b)->Double.compare(b.score,a.score));
+        // Changing word boundaries must not silently change the neighbours.
+        // Reserve at most one slot for a split or merge such as xian / xi'an.
+        Correction split=boundaryEdit(code,best,locked);
         if(result.size()>6)result.subList(6,result.size()).clear();
+        if(split!=null&&unique.add(split.text)){
+            if(result.size()==6)result.remove(5);
+            result.add(split);
+        }
         return result;
+    }
+    private Correction boundaryEdit(String code,Word base,int locked){
+        String[] parts=base.spelling.split("'");
+        if(parts.length!=base.text.length())return null;
+        Correction pick=null;
+        for(int i=0,start=0;i<parts.length;start+=parts[i++].length()){
+            if(start<locked)continue;
+            for(int count=1;count<=2&&i+count<=parts.length;count++){
+                String from=count==1?parts[i]:parts[i]+"'"+parts[i+1];
+                String letters=from.replace("'","");
+                if(letters.length()<3||letters.length()>6)continue;
+                for(Word w:exact(letters)){
+                    if(w.abbreviated||w.text.length()!=3-count||!w.spelling.replace("'","").equals(letters))continue;
+                    if(pick!=null && pick.score>=w.score)break;
+                    String text=base.text.substring(0,i)+w.text+base.text.substring(i+count);
+                    int pos=start+i;
+                    String py=base.spelling.substring(0,pos)+w.spelling+base.spelling.substring(pos+from.length());
+                    Word replacement=new Word(text,py,w.score,code.length(),false);
+                    pick=new Correction(code,i,start,from,w.spelling,base.text,text,w.score,replacement);
+                    break;
+                }
+            }
+        }
+        return pick;
     }
     /** Match explicit readings at any word boundary, including a phrase that
      * straddles the last locked syllable. A locked prefix is queried by letters
@@ -411,6 +517,13 @@ public final class Decoder {
         boolean nine=Character.isDigit(code.charAt(0));
         if(!syllable.isEmpty()&&!code.startsWith(nine?digits(syllable):syllable.replace("'","")))syllable="";
         if(previous.length()>4)previous=previous.substring(previous.length()-4);
+        if(correction!=null&&correction.replacement!=null){
+            Word w=correction.replacement;
+            if(correction.code.equals(code)&&digits(syllable).length()<=correction.start&&
+                    (syllable.isEmpty()||w.spelling.startsWith(syllable+"'")))
+                return Collections.singletonList(w);
+            correction=null;
+        }
         if(correction!=null && correction.code.equals(code) && digits(syllable).length()<=correction.start){
             // The unchanged prefix can be shared. The correction must never
             // leak into the next ordinary lookup or the other previews.
@@ -421,7 +534,11 @@ public final class Decoder {
             return decode(code,syllable,previous,nine,new Readings(syllable,correction),local);
         }
         Readings readings=syllable.isEmpty()?Readings.NONE:new Readings(syllable,null);
-        if(!pathPrevious.equals(previous)||!pathSyllable.equals(syllable))clearPath();
+        // All cached columns must have the same scoring rules, including
+        // after a backspace returns from long-sentence to short-word mode.
+        if(!pathPrevious.equals(previous)||!pathSyllable.equals(syllable)||
+                (pathCode.length()<CONTEXT_MIN)!=(len<CONTEXT_MIN)||
+                (nine&&(pathCode.length()<LONG_DIGITS)!=(len<LONG_DIGITS)))clearPath();
         if(chart.isEmpty())chart.add(Collections.singletonList(new Word("","",0,0,false)));
         int shared=0;
         while(shared<len-1 && shared<pathCode.length() && pathCode.charAt(shared)==code.charAt(shared))shared++;
@@ -433,6 +550,8 @@ public final class Decoder {
                               Readings readings,List<List<Word>> chart) {
         int len=code.length();
         boolean correcting=readings.correction!=null;
+        boolean sentence=language!=null && len>=CONTEXT_MIN;
+        boolean longDigits=sentence&&nine&&len>=LONG_DIGITS;
         int width=nine?8:6;
         Map<String,Word> completed=new HashMap<>();
         ArrayList<Word> full=new ArrayList<>(),partial=new ArrayList<>();
@@ -463,12 +582,13 @@ public final class Decoder {
                         double score=left.score+word.score;
                         // For equal keystrokes, discourage over-segmentation
                         // into extra short syllables. Full spellings only.
-                        if(!word.abbreviated)score-=.8*word.text.length();
+                        if(!word.abbreviated)score-=(longDigits?1.8:.8)*word.text.length();
                         // Keep the dictionary phrase bonus when more text is
                         // appended, not just when the phrase is the whole input.
-                        if(!word.abbreviated && word.text.length()>=3)score+=1.9;
+                        if(!word.abbreviated && word.text.length()>=3)score+=longDigits?2.5:1.9;
                         if(start==0)score+=bonus(previous,word.text);
                         score+=transition(left,previous,word.text);
+                        if(sentence&&!word.abbreviated)score+=fluency(left.text,word.text)+phraseFit(left.text,word.text);
                         if(start>0 && left.abbreviated)score-=4;
                         String spelling=start==0?word.spelling:left.spelling+"'"+word.spelling;
                         Word w=new Word(left.text+word.text,spelling,score,end,word.abbreviated||left.abbreviated);
@@ -480,6 +600,8 @@ public final class Decoder {
                                 double add=start==0&&nine?greeting(word.text):0;
                                 int last=w.text.length()-1;
                                 if(last>0 && FINAL_PARTICLES.indexOf(w.text.charAt(last))>=0)add+=2;
+                                if(sentence&&last>=2)add+=.7*pair(w.text.charAt(last),(char)2)
+                                        +triple(w.text.charAt(last-1),w.text.charAt(last),(char)2);
                                 if(correcting)add-=readings.correction.disruption(w.text);
                                 if(add!=0)w=new Word(w.text,spelling,score+add,end,false);
                                 w=combine(completed.get(w.text),w);

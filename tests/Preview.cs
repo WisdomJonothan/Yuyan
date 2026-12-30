@@ -60,6 +60,13 @@ internal static class Preview
             Press("横排");
         }
         opts.CandidateSkin="light";
+        panel.Go(5);
+        foreach(var box in panel.Controls.OfType<Panel>().Single().Controls.OfType<Panel>()
+                .SelectMany(p=>p.Controls.OfType<CheckBox>()))
+            if (box.Text.StartsWith("科技") || box.Text.StartsWith("工程"))box.Checked=true;
+        if(!opts.Tech || !opts.Engineering || opts.Office || opts.Learn)throw new Exception("domain toggles");
+        Application.DoEvents();
+        Capture(panel,"screen5");
         panel.Hide();
         using var candidate=new CandidateWindow();
         void Popup(string name)
@@ -85,6 +92,13 @@ internal static class Preview
         e.SetCode("shurufa"); Popup("normal");
         e.Handle(Keys.Oemplus); Popup("page");
         e.SetCode("woxiangqubeijing"); Popup("long");
+        e.SetCode("zzyljz");Popup("domain");
+        e.SetCode("bangwodaibeikafei"); Popup("sentence");
+        e.Click(Engine.EditPickBase+3); Popup("edit");
+        int cup=e.Choices.FindIndex(c=>c.Text=="杯");
+        if(cup<0)throw new Exception("replacement");
+        for(int i=0;i<cup/Engine.PageSize;i++)e.Handle(Keys.PageDown);
+        e.Click(cup%Engine.PageSize); Popup("corrected");
         e.SetCode("nihao"); Popup("hello");
         e.SetCode("huifu"); e.Handle(Keys.Left); Popup("cursor");
         opts.CandidateSkin="dark";

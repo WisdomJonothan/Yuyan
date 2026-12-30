@@ -16,6 +16,11 @@ internal sealed class Options
     public bool Completion { get; set; } = true;
     public bool ContextRank { get; set; } = true;
     public bool Remember { get; set; } = true;
+    public bool Learn { get; set; }
+    public bool Tech { get; set; }
+    public bool Office { get; set; }
+    public bool Engineering { get; set; }
+    internal bool Domains => Tech || Office || Engineering;
     public bool ChinesePunctuation { get; set; } = true;
     private string skin;
     private int? fontSize;

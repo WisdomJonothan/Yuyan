@@ -21,6 +21,7 @@ try {
         }
     }
     $entries["LICENSE.txt"]="LICENSE"
+    $entries["Apache-2.0.txt"]="licenses\Apache-2.0.txt"
     $entries["NOTICE.txt"]="NOTICE.md"
     $entries["QuickStart.txt"]="docs\quickstart.md"
     $dest="out\payload.zip"

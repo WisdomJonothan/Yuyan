@@ -245,6 +245,116 @@ internal static class Checks
         Console.WriteLine("Engine checks passed.");
     }
 
+    private static void WordChecks(Rime rime)
+    {
+        var opts=new Options { Remember=false,Model=false };
+        Check(!opts.Domains && !opts.Learn,"optional dictionaries off by default");
+        var engine=new Engine(rime,opts,null);
+        engine.SetCode("zzyljz");
+        Check(!engine.Choices.Any(x=>x.Index==Choice.Term),"no domain without consent");
+        string plain=engine.Choices[0].Text;
+        opts.Tech=true; engine.SetCode("zzyljz");
+        Check(engine.Choices[0].Text==plain && engine.Choices.Take(5).Any(c=>c.Text=="自注意力机制"),
+            "domain initials retain first");
+        Check(engine.Handle(Keys.D2).Text=="自注意力机制","select abbreviation directly");
+        engine.SetCode("zi'zhu'yi'li'ji'zhi");
+        Check(engine.Handle(Keys.Space).Text=="自注意力机制","exact domain term");
+        opts.Tech=false; opts.Office=true;
+        engine.SetCode("qingfayixiahuiyilianjie");
+        Check(engine.Handle(Keys.Space).Text=="请发一下会议链接","term inside sentence");
+        opts.Engineering=true;
+        engine.SetCode("jipaishuigongcheng");
+        Check(engine.Handle(Keys.Space).Text=="给排水工程","engineering group");
+        opts.Phrases["jipaishuigongcheng"]="测试短语";
+        engine.SetCode("jipaishuigongcheng");
+        Check(engine.Handle(Keys.Space).Text=="测试短语","shortcut before domain");
+        opts.Office=opts.Engineering=false;
+        engine.SetCode("tashiyishengma");
+        Check(engine.Choices[0].Text=="他是医生吗" && engine.Choices.Any(c=>c.Text=="他是一声妈"),
+            "recover question ending and keep original");
+        engine.SetPrivate(true);
+        engine.SetCode("tashiyishengma");
+        Check(engine.Source!="整句","private mode bypasses sentence promotion");
+        engine.SetPrivate(false);
+
+        const string raw="bangwodaibeikafei";
+        engine.SetCode(raw);
+        string start=engine.Choices[0].Text;
+        using var popup=new CandidateWindow();
+        var frame=new Frame(engine,opts,Rectangle.Empty);
+        var rect=popup.LayoutPopup(frame,new Rectangle(0,0,1200,800),1);
+        int at=Engine.EditPickBase+3;
+        Check(Enumerable.Range(0,rect.Width).Any(x=>popup.Hit(new Point(x,10))==at),"syllable hit");
+        Check(engine.Click(at).Eaten && engine.Editing && engine.EditTitle.Contains("【被】"),"edit middle");
+        engine.Handle(Keys.Left); Check(engine.EditTitle.Contains("【带】"),"move a syllable");
+        engine.Handle(Keys.Escape);
+        Check(!engine.Editing && engine.Choices[0].Text==start && engine.Raw==raw,"cancel edit");
+        engine.Handle(Keys.Up);
+        for(int i=0;i<3;i++)engine.Handle(Keys.Right);
+        Check(engine.Editing && !engine.TogglePin(0),"no pin in edit");
+        int cup=engine.Choices.FindIndex(c=>c.Text=="杯");
+        Check(cup>=0 && cup<5,"edit first page");
+        Check(engine.Handle(Keys.D1+cup).Text=="" && engine.Choices[0].Text=="帮我带杯咖啡" &&
+            engine.Raw==raw,"replace one syllable without commit");
+        engine.Handle(Keys.Back);
+        Check(engine.Choices[0].Text==start && engine.Raw==raw,"undo correction");
+        engine.Click(at);
+        engine.Click(cup);
+        Check(engine.Handle(Keys.Space).Text=="帮我带杯咖啡","confirm correction");
+        engine.SetCode("woyudingdehuochepiao");
+        engine.Click(Engine.EditPickBase+1);
+        int term=engine.Choices.FindIndex(c=>c.Text=="预订");
+        Check(term>=0,"edit two syllables");
+        for (int i=0;i<term/Engine.PageSize;i++)engine.Handle(Keys.PageDown);
+        engine.Click(term%Engine.PageSize);
+        Check(engine.Handle(Keys.Space).Text=="我预订的火车票","two-syllable edit");
+        engine.SetCode(raw); engine.Handle(Keys.Up);engine.Reset();
+        Check(!engine.Editing && !engine.Click(at).Eaten && !engine.Composing,"focus change");
+
+        string path=Path.Combine(Path.GetTempPath(),"YuyanPrefs-"+Guid.NewGuid().ToString("N")+".bin");
+        try
+        {
+            Engine New() => new Engine(rime,opts,null,path);
+            engine=New();
+            engine.SetCode("huifu");engine.Handle(Keys.D2);engine.FlushLearned();
+            Check(!File.Exists(path),"no learning by default");
+            opts.Learn=true;
+            engine=New();
+            engine.SetCode("huifu");engine.Handle(Keys.Space);
+            engine.SetCode(raw);engine.Handle(Keys.D1);
+            engine.FlushLearned();
+            Check(!File.Exists(path),"no passive learning");
+            engine.SetCode("huifu");
+            Check(engine.Handle(Keys.D2).Text=="恢复","explicit selection");
+            engine.FlushLearned();
+            var saved=File.ReadAllBytes(path);
+            Check(engine.LearnedCount==1 && !Encoding.UTF8.GetString(saved).Contains("huifu"),"protected file");
+            engine=New(); engine.SetCode("huifu");
+            Check(engine.Choices[0].Text=="恢复" && engine.Source=="个人","restore after restart");
+            engine.SetPrivate(true);engine.SetCode("huifu");
+            Check(engine.Choices[0].Text=="回复" && !engine.ClearLearned(),"no private lookup or write");
+            engine.SetCode("shi");engine.Handle(Keys.D3);engine.FlushLearned();
+            Check(File.ReadAllBytes(path).SequenceEqual(saved),"no private learning");
+            engine.SetPrivate(false);engine.SetCode("huifu");
+            Check(engine.Choices[0].Text=="恢复","restore after private");
+            opts.Learn=false; engine.Reload();engine.SetCode("huifu");
+            Check(engine.Choices[0].Text=="回复" && engine.ClearLearned() && !File.Exists(path),"clear when off");
+            File.WriteAllBytes(path,new byte[]{1,2,3,4});
+            opts.Learn=true;
+            engine=New(); engine.SetCode("huifu"); engine.Handle(Keys.D2); engine.FlushLearned();
+            Check(engine.LearningError && File.ReadAllBytes(path).Length==4,"keep unreadable file");
+            Check(engine.ClearLearned() && !engine.LearningError,"clear recovers damaged store");
+            var store=new PersonalWords(null);
+            store.Enable(true);
+            store.Remember("0/words","不能存长句");
+            Check(store.Count==0,"reject long entries");
+            for(int i=0;i<300;i++)store.Remember("0/a"+(char)('a'+i/26)+(char)('a'+i%26),"字");
+            Check(store.Count==256 && store.Find("0/aaa")==null,"bounded oldest eviction");
+        }
+        finally {File.Delete(path); File.Delete(path+".tmp");}
+        Console.WriteLine("Term, local correction and personal word checks passed.");
+    }
+
     private static void Fuzz(Engine engine)
     {
         var rnd = new Random(123);
@@ -383,11 +493,15 @@ internal static class Checks
             var engine = new Engine(rime, options, null);
             Popup(engine, options);
             Unit(engine, options);
+            WordChecks(rime);
             options.Remember = false;
             Basic(engine,"typing");Basic(engine,"holdout");
             if(args.Contains("--external"))Basic(engine,"tatoeba");
             if(args.Contains("--extra"))Basic(engine,"tatoeba-extra");
             if(args.Contains("--release-sample"))Basic(engine,"tatoeba-release");
+            if(args.Contains("--validation"))Basic(engine,"tatoeba-014");
+            if(args.Contains("--long"))Basic(engine,"tatoeba-long");
+            if(args.Contains("--long-check"))Basic(engine,"tatoeba-long-check");
             if (args.Contains("--fuzz")) Fuzz(engine);
             if (args.Contains("--model")) {ModelBench(engine,"homophones");ModelBench(engine,"context-extra");}
             if (args.Contains("--replay")) Replay(rime,options,60);

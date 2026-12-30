@@ -120,6 +120,8 @@ public final class KeyboardUiTest {
         render("orbit-nine","你好");
         press("×");render("orbit-home","编辑");
         digits("4268439426");press("纠音");render("correct-reading","高铁站");
+        press("返回","×","26 键");
+        spell("tahenhao");press("改字");render("edit-character","她");
     }
     private void digits(String value){
         String[] groups={"","","ABC","DEF","GHI","JKL","MNO","PQRS","TUV","WXYZ"};
@@ -164,6 +166,98 @@ public final class KeyboardUiTest {
         PhraseBook limit=PhraseBook.parse(full.toString(),' ');
         assertEquals(500,limit.entries.size());
         assertThrows(java.io.IOException.class,()->limit.merge(file,false));
+    }
+    private void spell(String letters){
+        // A preedit chip may have the same label as a repeated initial.
+        for(char ch:letters.toCharArray()){
+            java.util.ArrayList<View> views=new java.util.ArrayList<>();
+            keyboard.findViewsWithText(views,ch+"，长按",View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+            assertFalse("letter "+ch,views.isEmpty());
+            assertTrue(views.get(0).performClick());
+        }
+    }
+    @Test public void optionalTermsSupportBothKeyboardsAndInitials(){
+        SharedPreferences settings=ime.getSharedPreferences("settings",Context.MODE_PRIVATE);
+        assertFalse(settings.getBoolean("tech",false));
+        settings.edit().putBoolean("tech",true).putBoolean("office",true)
+                .putBoolean("engineering",true).commit();
+        input(InputType.TYPE_CLASS_TEXT);
+        spell("zzyljz");press("自注意力机制");
+        input(InputType.TYPE_CLASS_TEXT);
+        spell("xiangmujindu");press("项目进度");
+        input(InputType.TYPE_CLASS_TEXT);
+        press("九键");digits(Decoder.digits("dianqiyuanlitu"));press("电气原理图");
+        input(InputType.TYPE_CLASS_TEXT);
+        digits(Decoder.digits("sdxx"));press("深度学习");
+        assertEquals("自注意力机制项目进度电气原理图深度学习",ime.output.toString());
+    }
+    @Test public void enabledTermsCanAppearInsideSentences()throws Exception{
+        Decoder d=(Decoder)field("model").get(ime);
+        TermLexicon lex=new TermLexicon(ime.getAssets().open("terms.tsv"));
+        String code="woxueshenduxuexile";
+        for(String keys:new String[]{code,Decoder.digits(code)}){
+            java.util.List<Decoder.Word> choices=lex.lookup(d,keys,"","",TermLexicon.TECH);
+            assertTrue(choices.stream().limit(3).anyMatch(w->w.text.equals("我学深度学习了")&&w.used==keys.length()));
+        }
+        // The same key sequence is independent of the on/off state of another group.
+        assertEquals(d.lookup("zzyljz","","").toString(),
+                lex.lookup(d,"zzyljz","","",TermLexicon.OFFICE).toString());
+        assertEquals(d.lookup("7399","","").get(0).text,lex.lookup(d,"7399","","",7).get(0).text);
+    }
+    private Field field(String name)throws Exception{
+        Field f=YuyanIME.class.getDeclaredField(name);f.setAccessible(true);return f;
+    }
+    @Test public void editCharactersKeepsTheRestAndWaitsForConfirmation(){
+        spell("tahenhao");press("改字","他","她","完成");
+        assertNotNull(find(keyboard,"她很好"));assertEquals("",ime.output.toString());
+        press("撤销");assertNotNull(find(keyboard,"他很好"));
+        press("改字","他","她","完成","她很好");
+        assertEquals("她很好",ime.output.toString());
+        input(InputType.TYPE_CLASS_TEXT);press("九键");digits(Decoder.digits("tahenhao"));
+        press("纠音","他","她","完成");
+        assertEquals("她很好",ime.output.toString());
+        press("她很好");assertEquals("她很好她很好",ime.output.toString());
+    }
+    @Test public void explicitShortWordsPersistOnlyWithPermission()throws Exception{
+        SharedPreferences settings=ime.getSharedPreferences("settings",Context.MODE_PRIVATE);
+        SharedPreferences store=ime.getSharedPreferences("learned",Context.MODE_PRIVATE);
+        assertFalse(settings.getBoolean("learnWords",false));
+        settings.edit().putBoolean("memory",false).commit();
+        input(InputType.TYPE_CLASS_TEXT);spell("huifu");press("恢复");assertFalse(store.contains("words"));
+        settings.edit().putBoolean("learnWords",true).commit();
+        input(InputType.TYPE_CLASS_TEXT);spell("huifu");press("语燕  ·  空格");assertFalse(store.contains("words"));
+        input(InputType.TYPE_CLASS_TEXT);spell("huifu");ime.reject=true;
+        press("恢复");assertFalse(store.contains("words"));ime.reject=false;
+        press("恢复");String saved=store.getString("words","");
+        assertEquals("huifu\t恢复\n",saved);
+        input(InputType.TYPE_CLASS_TEXT);spell("huifu");press("语燕  ·  空格");
+        assertTrue(ime.output.toString().endsWith("恢复恢复"));
+        ime.info.imeOptions=EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+        input(InputType.TYPE_CLASS_TEXT);assertNull(field("learned").get(ime));
+        spell("huifu");press("回复");assertEquals(saved,store.getString("words",""));
+        ime.info.imeOptions=0;
+        input(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        assertNull(field("learned").get(ime));assertEquals(saved,store.getString("words",""));
+        input(InputType.TYPE_CLASS_TEXT);press("隐私");assertNull(field("learned").get(ime));
+        spell("huifu");press("回复");assertEquals(saved,store.getString("words",""));
+        settings.edit().putBoolean("private",false).putBoolean("learnWords",false).commit();
+        input(InputType.TYPE_CLASS_TEXT);assertNull(field("learned").get(ime));
+        assertEquals(saved,store.getString("words",""));
+    }
+    @Test public void boundedLearningCannotInjectUnavailableWords(){
+        PersonalWords words=new PersonalWords();
+        for(int i=0;i<270;i++){
+            String a="a"+(char)('a'+i/26),b="b"+(char)('a'+i%26);
+            assertTrue(words.learn(a+b,new Decoder.Word("语燕",a+"'"+b,0,4,false)));
+        }
+        assertEquals(256,words.size());
+        PersonalWords loaded=new PersonalWords();loaded.load(words.save());
+        assertEquals(256,loaded.size());
+        assertFalse(loaded.learn("abcd",new Decoder.Word("正文","ab'cd",0,2,false)));
+        assertFalse(loaded.learn("abcd",new Decoder.Word("原文","abcd",0,4,false)));
+        assertFalse(loaded.learn("1234",new Decoder.Word("1234","12'34",0,4,false)));
+        assertFalse(loaded.promote("aaaa",new java.util.ArrayList<>()));
+        loaded.clear();assertEquals("",loaded.save());
     }
     private void slide(int steps){
         View space=find(keyboard,"语燕  ·  空格");assertNotNull(space);

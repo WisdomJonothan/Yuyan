@@ -12,6 +12,7 @@ internal sealed class CandidateWindow : Form
 {
     private Frame options;
     private readonly List<(Rectangle Area, int Index, string Text)> cells = new();
+    private readonly List<Rectangle> syllables = new();
     private string title = "", hint = "", tag = "";
     private int active, over = -99, header, controls, tagWidth;
     private Rectangle illustration;
@@ -87,11 +88,12 @@ internal sealed class CandidateWindow : Form
         int Measure(string s, Font font) => TextRenderer.MeasureText(metrics,s,font,Size.Empty,
             TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width;
         cells.Clear(); over=-99; active=frame.Highlight;
+        syllables.Clear();
         illustration=Rectangle.Empty;
         title = Toast ? frame.Toast : frame.Title;
         hint = frame.Hint;
         bool list = !Toast && frame.Composing;
-        tag = list && frame.Items.Length!=0 ? frame.Tag : "";
+        tag = list && (frame.Items.Length!=0 || frame.Tag=="无替换") ? frame.Tag : "";
         int margin=D(5), gap=D(3), row=D(29+Step*4);
         int available=Math.Min(D(780),work.Width-4);
         int w=0, h=0;
@@ -121,6 +123,7 @@ internal sealed class CandidateWindow : Form
             {
                 // Keep the editing position visible on narrow screens.
                 int cursor=title.IndexOf('│');
+                if (cursor<0) cursor=title.IndexOf('【');
                 if (cursor<0) cursor=title.Length;
                 int start=0,end=title.Length;
                 while (end>start && Measure(title.Substring(start,end-start),titleFont)>room-D(30))
@@ -131,6 +134,18 @@ internal sealed class CandidateWindow : Form
                 title=(start>0 ? "…" : "")+title.Substring(start,end-start)+(end<title.Length ? "…" : "");
             }
             w=Math.Max(w,Measure(title,titleFont)+controls+tagWidth+D(29));
+            if (frame.Syllables!=null && title==frame.Title && Measure(title,titleFont)<=room)
+            {
+                int x0=D(10),offset=0;
+                foreach (string part in frame.Syllables)
+                {
+                    offset+=part.Length;
+                    int x1=D(14)+Measure(title.Substring(0,offset),titleFont);
+                    syllables.Add(new Rectangle(x0,0,x1-x0,header));
+                    x0=x1;
+                    offset++;
+                }
+            }
             if(frame.Items.Length==0) h=header=D(32+Step*3);
             else h=y+row+margin;
             if (vertical)
@@ -213,6 +228,12 @@ internal sealed class CandidateWindow : Form
     private void Heading(Graphics g)
     {
         int left=D(12), right=Width-controls-tagWidth-D(8);
+        if (over>=Engine.EditPickBase && over-Engine.EditPickBase<syllables.Count)
+        {
+            var area=syllables[over-Engine.EditPickBase];
+            area.Inflate(0,-D(2));
+            Style.Fill(g,area,D(4),palette.Hover);
+        }
         var rect=new Rectangle(left,0,Math.Max(1,right-left),header);
         TextRenderer.DrawText(g,title,titleFont,rect,palette.Ink,Style.Format);
         if (tag.Length!=0)
@@ -284,6 +305,8 @@ internal sealed class CandidateWindow : Form
 
     internal int Hit(Point pt)
     {
+        for (int i=0;i<syllables.Count;i++)
+            if (syllables[i].Contains(pt))return Engine.EditPickBase+i;
         foreach(var cell in cells) if (cell.Area.Contains(pt)) return cell.Index;
         return -99;
     }
@@ -297,7 +320,7 @@ internal sealed class CandidateWindow : Form
     {
         int hit = Hit(e.Location);
         if (e.Button == MouseButtons.Left && hit != -99) Chosen?.Invoke(hit);
-        if (e.Button == MouseButtons.Right && hit >= 0) Chosen?.Invoke(100+hit);
+        if (e.Button == MouseButtons.Right && hit>=0 && hit<Engine.PageSize) Chosen?.Invoke(100+hit);
     }
     protected override void Dispose(bool disposing)
     {

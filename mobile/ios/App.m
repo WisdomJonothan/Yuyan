@@ -81,7 +81,10 @@
     [body addArrangedSubview:[self card:@[
         [self line:@"使用技巧" style:UIFontTextStyleHeadline shade:UIColor.labelColor],
         [self line:@"• 九键输入 92626，点 zao 或 wan 在「早安」和「晚安」间选。可接着点下一个音节，点 ↶ 撤回一步。\n• 26 键输入 xian，依次点 xi 和 an 选「西安」。点 ⌄ 展开候选，点 × 清空拼音。\n• 打错中间一个键时，左右滑空格移动拼音光标，删除后重新输入。没有拼音时可移动正文光标。\n• 键盘「设置」里可以换皮肤、调整高度和关闭联想。" style:UIFontTextStyleBody shade:UIColor.labelColor]]]];
-    [body addArrangedSubview:[self line:@"键盘离线运行，联想来自本地词库和预先生成的数据。设置仅保存在键盘内，选词记忆随进程退出清除。打开隐私模式会立即清除记忆并暂停联想。" style:UIFontTextStyleFootnote shade:UIColor.secondaryLabelColor]];
+    [body addArrangedSubview:[self card:@[
+        [self line:@"少打几次，改对一个字" style:UIFontTextStyleHeadline shade:UIColor.labelColor],
+        [self line:@"• 长句首选有误时点「纠错」，选中要改的字。九键还可以切换读音。点「换词」可改相邻两个字。点「完成」返回候选，确认后按空格上屏。\n• 在键盘「设置 → 词库与学习」打开科技、办公或工程词库。试试输入 sdxx 或九键 7399，在候选中选「深度学习」。" style:UIFontTextStyleBody shade:UIColor.labelColor]]]];
+    [body addArrangedSubview:[self line:@"个人学习默认关闭。开启后，在本机保存最多 256 个主动点选的 2–6 字词和对应输入码。再次输入同样的全拼或简拼时，优先显示已选词。关闭后保留记录，可在「词库与学习」中清除。隐私模式清除会话记忆，暂停联想和个人学习，不使用已存词。键盘不读取宿主文档或剪贴板。" style:UIFontTextStyleFootnote shade:UIColor.secondaryLabelColor]];
     UIButton *notice=[UIButton buttonWithType:UIButtonTypeSystem];
     [notice setTitle:@"开源许可与致谢" forState:UIControlStateNormal];
     [notice addTarget:self action:@selector(notice) forControlEvents:UIControlEventTouchUpInside];
@@ -94,7 +97,7 @@
     text.editable=NO;text.font=[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
     text.textContainerInset=UIEdgeInsetsMake(16,14,20,14);
     NSMutableString *licenses=[NSMutableString string];
-    for(NSString *file in @[@"NOTICE.txt",@"LICENSE.txt"]) {
+    for(NSString *file in @[@"NOTICE.txt",@"LICENSE.txt",@"Apache-2.0.txt"]) {
         NSString *path=[NSBundle.mainBundle pathForResource:file ofType:nil];
         if(path)[licenses appendFormat:@"%@\n\n",[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] ?: @""];
     }
