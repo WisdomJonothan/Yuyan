@@ -19,18 +19,21 @@ import java.util.*;
 import java.util.concurrent.*;
 
 public class YuyanIME extends InputMethodService {
-    private static final int TYPE=0, NUM=1, MARK=2, EMOJI=3, EDIT=4;
-    private static final int TEAL=0xff04776d;
+    private static final int TYPE=0, NUM=1, MARK=2, EMOJI=3, EDIT=4, SKINS=5;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final ExecutorService loader=Executors.newSingleThreadExecutor();
-    private final Map<String,String> phrases=new HashMap<>();
+    private final Map<String,String> phrases=new LinkedHashMap<>();
+    private final Map<String,List<String>> digitPhrases=new HashMap<>();
     private final Map<String,String[]> symbols=new HashMap<>();
     private final List<Decoder.Word> choices=new ArrayList<>();
+    private List<Decoder.Correction> repairs;
+    private Decoder.Correction correction;
     private Decoder model;
     private SharedPreferences prefs,pins;
     private LinearLayout shell,board,body,strip;
     private String code="", filter="", previous="";
-    private int page=TYPE, bg,normal,aux,ink,quiet,mint,accent,keyHeight;
+    private Skin skin,paintedSkin;
+    private int page=TYPE, bg,normal,aux,ink,quiet,mint,accent,actionKey,actionInk,keyHeight,caret;
     private boolean nine,chinese=true,upper,caps,secret,incognito,haptic,remember,suggest,dead,failed,expanded;
     private boolean numeric,landscape,forcedPrivate,asciiMarks;
     private int hand;
@@ -75,26 +78,22 @@ public class YuyanIME extends InputMethodService {
         remember=prefs.getBoolean("memory",true);
         suggest=prefs.getBoolean("suggest",true);
         haptic=prefs.getBoolean("haptic",true);
-        boolean dark=prefs.getBoolean("autoTheme",true)
-            ? (getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES
-            : prefs.getBoolean("dark",false);
-        bg=dark?0xff191f23:0xffe1e9e9;
-        normal=dark?0xff353e44:0xffffffff;
-        aux=dark?0xff293238:0xffcbd8d8;
-        ink=dark?0xffecf5f4:0xff152a2e;
-        quiet=dark?0xffadc1bf:0xff476362;
-        mint=dark?0xff194944:0xffd1f3e7;
-        accent=dark?0xff9aead4:0xff00665b;
+        skin=Skin.read(prefs);
         Configuration config=getResources().getConfiguration();
+        Skin.Colors colors=skin.colors(config);
+        bg=colors.base;normal=colors.key;aux=colors.tool;ink=colors.ink;quiet=colors.muted;
+        mint=colors.selected;accent=colors.accent;actionKey=colors.action;actionInk=colors.onAction;
         landscape=config.orientation==Configuration.ORIENTATION_LANDSCAPE;
         keyHeight=landscape?40:prefs.getBoolean("large",false)?65:56;
         hand=landscape || config.screenWidthDp<352 || config.screenWidthDp>600?0:prefs.getInt("hand",0);
         incognito=forcedPrivate||prefs.getBoolean("private",false);
-        phrases.clear();
-        for(String row:prefs.getString("phrases","").split("\\r?\\n")){
+        phrases.clear();digitPhrases.clear();
+        if(!incognito)for(String row:prefs.getString("phrases","").split("\\r?\\n")){
             int i=row.indexOf(' ');
             if(i>0)phrases.put(row.substring(0,i),row.substring(i+1));
         }
+        for(Map.Entry<String,String> entry:phrases.entrySet())
+            digitPhrases.computeIfAbsent(Decoder.digits(entry.getKey()),k->new ArrayList<>()).add(entry.getValue());
         if(!remember || incognito)if(model!=null)model.forget();
     }
     public View onCreateInputView(){
@@ -121,7 +120,11 @@ public class YuyanIME extends InputMethodService {
         hand=value;prefs.edit().putInt("hand",value).apply();refresh();
     }
     private void positionBoard(){
-        shell.setBackgroundColor(bg);
+        if(skin.illustrated()){
+            if(paintedSkin!=skin || !(shell.getBackground() instanceof Scenery))
+                shell.setBackground(new Scenery(skin,false));
+        }else shell.setBackgroundColor(bg);
+        paintedSkin=skin;
         shell.removeAllViews();
         shell.addView(board,new LinearLayout.LayoutParams(0,-2,1));
         if(hand==0)return;
@@ -170,16 +173,20 @@ public class YuyanIME extends InputMethodService {
     }
     public boolean onKeyDown(int key,KeyEvent event){
         if(key==KeyEvent.KEYCODE_BACK && isInputViewShown() && (expanded||!code.isEmpty()||page!=TYPE&&!numeric)){
+            if(expanded){expanded=false;repairs=null;refresh();return true;}
             reset();page=numeric?NUM:TYPE;refresh();return true;
         }
         return super.onKeyDown(key,event);
     }
 
-    private void reset(){code="";filter="";previous="";choices.clear();expanded=false;if(model!=null)model.clearPath();}
+    private void reset(){
+        code="";caret=0;filter="";previous="";choices.clear();expanded=false;
+        repairs=null;correction=null;if(model!=null)model.clearPath();
+    }
     private void refresh(){
         if(board==null)return;
         positionBoard();
-        board.setBackgroundColor(bg);
+        board.setBackgroundColor(skin.illustrated()?Color.TRANSPARENT:bg);
         Window w=getWindow().getWindow();
         if(w!=null){
             w.setNavigationBarColor(bg);
@@ -201,13 +208,34 @@ public class YuyanIME extends InputMethodService {
         TextView v=new TextView(this);
         v.setGravity(Gravity.CENTER);v.setText(label);v.setTextSize(size);v.setTextColor(fg);
         v.setMaxLines(1);v.setEllipsize(TextUtils.TruncateAt.END);v.setIncludeFontPadding(false);
-        v.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x44009685),fill(surface,8),null));
+        int ripple=0x39000000|((surface==actionKey?actionInk:accent)&0xffffff);
+        Drawable tile=fill(surface,8);
+        if(skin.illustrated()){
+            boolean night=skin==Skin.ORBIT;
+            if(surface==bg)tile=fill(Color.TRANSPARENT,8);
+            else{
+                int edge=night?0x3da7bdff:0x80fff8d9;
+                int top=night?0xd2404267:0xf4fffef8;
+                int base=night?0xba24294a:0xd6fff9e9;
+                if(surface==actionKey){
+                    top=night?0xffe4d8ff:0xff2e7566;base=night?0xffaba9f7:0xff114c49;
+                    edge=night?0xffe4dafe:0xff33786a;
+                }else if(surface==aux){
+                    top=night?0xee24284f:0xe9dae9d9;base=night?0xe01f213f:0xddafcec6;
+                }else if(surface!=normal){top=base=surface;}
+                GradientDrawable cap=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{top,base});
+                cap.setCornerRadius(dp(9));cap.setStroke(Math.max(1,dp(.6f)),edge);
+                tile=cap;
+            }
+        }
+        v.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(ripple),tile,
+            skin.illustrated() && surface==bg?fill(Color.WHITE,8):null));
         v.setContentDescription(label);
         v.setOnClickListener(x->{tick(x);action.run();});return v;
     }
     private void tick(View v){if(haptic)v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);}
     private TextView key(LinearLayout l,String title,float weight,float size,int color,Runnable action){
-        TextView v=button(title,size,color==TEAL?Color.WHITE:ink,color,action);
+        TextView v=button(title,size,color==actionKey?actionInk:ink,color,action);
         if(title.length()>1)v.setAutoSizeTextTypeUniformWithConfiguration(11,(int)size,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         // Visual gaps belong to the button itself so touches between
         // neighbouring keycaps still resolve to one of the keys.
@@ -218,7 +246,9 @@ public class YuyanIME extends InputMethodService {
     }
     private void plain(LinearLayout l,String title,Runnable action){key(l,title,1,15,bg,action);}
     private TextView chip(LinearLayout row,String label,boolean primary,float size,Runnable action){
-        TextView v=button(label,size,primary?accent:ink,primary?mint:bg,action);
+        boolean highlight=skin.illustrated() && primary && size>=18;
+        TextView v=button(label,size,highlight?actionInk:primary?accent:ink,highlight?actionKey:primary?mint:bg,action);
+        if(highlight)v.setTypeface(Typeface.DEFAULT_BOLD);
         // The parent scrolls the whole strip. Enabling a second, horizontal
         // text scroller here can leave centered labels offscreen on first draw.
         v.setPadding(dp(12),0,dp(12),0);v.setMinWidth(dp(45));
@@ -247,13 +277,62 @@ public class YuyanIME extends InputMethodService {
         int pos=code.indexOf('\'');
         return pos<0?code:code.substring(0,pos);
     }
+    private void popFilter(){
+        filter=filter.substring(0,Math.max(0,filter.lastIndexOf('\'')));
+    }
+    private void consumePrefix(int count){
+        int used=Math.min(code.length(),count);
+        code=code.substring(used);
+        caret=code.length();
+        while(used>0 && !filter.isEmpty()){
+            int boundary=filter.indexOf('\'');
+            if(boundary<0 || boundary>used){filter="";break;}
+            used-=boundary;filter=filter.substring(boundary+1);
+        }
+    }
+    private void updateFilter(String value){
+        correction=null;
+        if(repairs!=null){expanded=false;repairs=null;drawKeys();}
+        filter=value;drawStrip();if(expanded)drawKeys();
+    }
+    // Keep the correction point visible, even with 48 keys on a small screen.
+    private String markedCode(){
+        int span=nine?12:18;
+        int start=Math.max(0,Math.min(code.length()-span,caret-span/2));
+        int end=Math.min(code.length(),start+span);
+        return (start>0?"…":"")+code.substring(start,caret)+(caret<code.length()?"│":"")
+            +code.substring(caret,end)+(end<code.length()?"…":"");
+    }
+    private void spellings(LinearLayout group){
+        int locked=Decoder.digits(filter).length();
+        String rest=firstPart().substring(locked);
+        if(!filter.isEmpty()){
+            String caption=filter.length()>12?"…"+filter.substring(filter.length()-11):filter;
+            TextView undo=chip(group,caption+" ×",true,14,()->{popFilter();updateFilter(filter);});
+            undo.setContentDescription("已选 "+filter+"，撤销最后一个音节");
+        }
+        if(model!=null)for(String syl:model.tones(rest))
+            chip(group,syl,false,15,()->updateFilter(filter.isEmpty()?syl:filter+"'"+syl));
+    }
+    private void addDigitPhrases(){
+        List<String> items=digitPhrases.get(code);
+        if(incognito||!filter.isEmpty()||items==null)return;
+        if(choices.isEmpty())choices.add(new Decoder.Word(code,code,0,code.length(),false));
+        // Different abbreviations can share the same digits. Keep space bound
+        // to the regular first choice and require a tap for a personal phrase.
+        int at=1;
+        Set<String> seen=new HashSet<>();
+        for(Decoder.Word w:choices)seen.add(w.text);
+        for(String item:items)if(seen.add(item))
+            choices.add(at++,new Decoder.Word(item,code,0,code.length(),false));
+    }
     // A separator constrains the spelling without committing an ambiguous
     // prefix. If the dictionary lacks a phrase, the user can still select
     // a prefix and continue with the codes after that separator.
     private void lookup(){
         String prior=incognito?"":previous;
         if(code.indexOf('\'')<0){
-            choices.addAll(model.lookup(code,filter,prior));return;
+            choices.addAll(model.lookup(code,filter,prior,correction));return;
         }
         String flat=code.replace("'","");
         List<Integer> boundaries=new ArrayList<>();
@@ -276,8 +355,9 @@ public class YuyanIME extends InputMethodService {
     }
     private String pinKey(){return (nine?"9/":"26/")+code;}
     private void enablePin(TextView v,Decoder.Word word){
-        if(incognito || secret || word.used!=code.length() || word.text.length()>40 ||
-            (!nine && word.text.equals(shortcut())))return;
+        if(incognito || secret || word.used!=code.length() || word.text.length()>40 || word.text.equals(code) ||
+            (!nine && word.text.equals(shortcut())) ||
+            (nine && digitPhrases.getOrDefault(code,Collections.emptyList()).contains(word.text)))return;
         v.setOnLongClickListener(x->{
             if(incognito || secret || !choices.contains(word))return true;
             String k=pinKey();
@@ -295,6 +375,18 @@ public class YuyanIME extends InputMethodService {
         strip.removeAllViews();choices.clear();
         // Keep the key rows in one place as composition starts and ends.
         int header=landscape?28:36, height=landscape?40:48;
+        if(page==SKINS){
+            LinearLayout title=row(strip,header);
+            TextView name=button("键盘皮肤",16,ink,bg,()->{});
+            name.setClickable(false);
+            name.setTypeface(Typeface.DEFAULT_BOLD);
+            title.addView(name,new LinearLayout.LayoutParams(0,-1,1));
+            LinearLayout sample=row(strip,height);
+            for(String label:new String[]{"你好","世界","语燕"})
+                chip(sample,label,label.equals("你好"),20,()->{}).setClickable(false);
+            sample.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            return;
+        }
         if(code.isEmpty()){
             LinearLayout shortcuts=row(strip,header);
             String[] items=page==TYPE?new String[]{"1","2","3","4","5","6","7","8","9","0"}:
@@ -306,7 +398,7 @@ public class YuyanIME extends InputMethodService {
                 if(code.length()==1)model.setHour(Calendar.getInstance().get(Calendar.HOUR_OF_DAY));
                 lookup();
             }
-            String pinned=incognito||secret?"":pins.getString(pinKey(),"");
+            String pinned=incognito||secret||correction!=null?"":pins.getString(pinKey(),"");
             if(!pinned.isEmpty()){
                 Decoder.Word chosen=null;
                 for(Decoder.Word w:choices)if(w.used==code.length()&&w.text.equals(pinned)) {chosen=w;break;}
@@ -314,6 +406,7 @@ public class YuyanIME extends InputMethodService {
                 else if(filter.isEmpty())chosen=new Decoder.Word(pinned,code,0,code.length(),false);
                 if(chosen!=null)choices.add(0,chosen);
             }
+            if(nine&&!secret && model!=null && correction==null)addDigitPhrases();
             if(!nine&&!secret){
                 String custom=shortcut();
                 if(custom!=null){
@@ -329,24 +422,44 @@ public class YuyanIME extends InputMethodService {
             LinearLayout pre=row(strip,header);
             LinearLayout group=scrolling(pre);
             String py=choices.isEmpty()?code:choices.get(0).spelling.replace('\'',' ');
-            chip(group,nine?code+"   "+py:code,true,14,()->{filter="";drawStrip();if(expanded)drawKeys();});
+            String preview=markedCode();
+            if(nine && filter.isEmpty() && !py.equals(code) && code.length()<=8)preview+="   "+py;
+            TextView raw=chip(group,preview,true,14,()->{caret=code.length();updateFilter("");});
+            raw.setContentDescription(code+"，点按移到末尾并取消音节限定");
             if(!choices.isEmpty() && choices.get(0).text.equals(pinned))
                 chip(group,"已置顶",false,13,()->Toast.makeText(this,"长按候选取消置顶",Toast.LENGTH_SHORT).show());
-            if(nine && model!=null){
-                for(String syl:model.tones(firstPart()))chip(group,syl,filter.equals(syl),15,()->{
-                    filter=filter.equals(syl)?"":syl;drawStrip();if(expanded)drawKeys();
-                });
-            }else if(!py.equals(code))chip(group,py,false,14,()->{});
+            if(repairs!=null){
+                TextView title=chip(group,"选一处读音",false,14,()->{});
+                title.setClickable(false);
+            }else if(correction!=null){
+                chip(group,correction.to+" ×",true,14,()->updateFilter(filter));
+            }else if(nine)spellings(group);
+            else if(!py.equals(code))chip(group,py,false,14,()->{caret=code.length();drawStrip();});
+            if(nine && code.length()>=4 && !choices.isEmpty() && code.indexOf('\'')<0 && model!=null &&
+                    (correction!=null || (pinned.isEmpty() && !choices.get(0).abbreviated && choices.get(0).used==code.length()))){
+                String label=correction!=null?"撤销":repairs!=null?"返回":"纠音";
+                TextView fix=button(label,14,actionInk,actionKey,this::repair);
+                fix.setContentDescription(correction!=null?"撤销局部纠音":repairs!=null?"返回键盘":"选择需要修改的音节");
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(49),-1);
+                lp.setMargins(dp(2),dp(3),0,dp(3));pre.addView(fix,lp);
+            }
             TextView cancel=button("×",22,quiet,bg,()->{reset();refresh();});
             cancel.setContentDescription("取消拼音");pre.addView(cancel,new LinearLayout.LayoutParams(dp(44),-1));
             LinearLayout line=row(strip,height);
             LinearLayout candidates=scrolling(line);
+            if(repairs!=null){
+                // While comparing pronunciations, tapping any preview must
+                // leave the editor untouched, even for an existing candidate.
+                TextView original=chip(candidates,"原句  "+choices.get(0).text,true,17,()->{});
+                original.setClickable(false);
+                return;
+            }
             if(choices.isEmpty())chip(candidates,failed?"词库不可用":model==null?"载入中…":"原文 "+code,false,16,()->commitLiteral());
             for(int i=0;i<Math.min(choices.size(),20);i++){
                 Decoder.Word w=choices.get(i);enablePin(chip(candidates,w.text,i==0,20,()->choose(w)),w);
             }
             if(!nine)chip(candidates,code,false,16,this::commitLiteral);
-            TextView more=button(expanded?"⌃":"⌄",23,accent,bg,()->{expanded=!expanded;refresh();});
+            TextView more=button(expanded?"⌃":"⌄",23,accent,bg,()->{if(!choices.isEmpty()){repairs=null;expanded=!expanded;refresh();}});
             more.setContentDescription(expanded?"收起候选":"展开候选");line.addView(more,new LinearLayout.LayoutParams(dp(43),-1));
         }else if(!incognito && suggest && model!=null && !previous.isEmpty() && page==TYPE && chinese && !model.after(previous).isEmpty()){
             LinearLayout line=row(strip,height);
@@ -359,11 +472,12 @@ public class YuyanIME extends InputMethodService {
             if(!secret){
                 plain(line,nine?"26 键":"九键",this::flipLayout);
                 plain(line,"表情",()->openPage(EMOJI));plain(line,"编辑",()->openPage(EDIT));
+                plain(line,"皮肤",()->openPage(SKINS));
                 plain(line,incognito?"隐私中":"隐私",()->{
                     if(!forcedPrivate){
                         incognito=!incognito; prefs.edit().putBoolean("private",incognito).apply();
                     }
-                    if(model!=null)model.forget();previous="";drawStrip();
+                    if(model!=null)model.forget();previous="";readSettings();drawStrip();
                 });
                 plain(line,"设置",()->{
                     requestHideSelf(0);
@@ -373,18 +487,21 @@ public class YuyanIME extends InputMethodService {
             key(line,"⌄",.7f,20,bg,()->requestHideSelf(0)).setContentDescription("收起键盘");
         }
     }
-    private void choose(Decoder.Word w){
-        if(secret || !choices.contains(w))return;
-        if(model!=null&&remember&&!incognito&&w.used==code.length()&&code.indexOf('\'')<0)model.remember(code,w.text);
-        code=code.substring(Math.min(code.length(),w.used));filter="";
-        commit(w.text);boolean was=expanded;expanded=false;drawStrip();if(was)drawKeys();
+    private boolean choose(Decoder.Word w){
+        // The editor can reject a commit during reconnection. Do not consume
+        // the spelling or learn a choice until the write has succeeded.
+        if(secret || !choices.contains(w) || !commit(w.text))return false;
+        boolean custom=nine?digitPhrases.getOrDefault(code,Collections.emptyList()).contains(w.text):w.text.equals(shortcut());
+        if(model!=null&&remember&&!incognito&&!custom&&w.used==code.length()&&code.indexOf('\'')<0)model.remember(code,w.text);
+        repairs=null;correction=null;consumePrefix(w.used);
+        boolean was=expanded;expanded=false;drawStrip();if(was)drawKeys();
+        return true;
     }
-    private void commit(String value){
+    private boolean commit(String value){
         InputConnection c=getCurrentInputConnection();
-        if(c==null || value.isEmpty())return;
+        if(c==null || value.isEmpty() || !c.commitText(value,1))return false;
         lastCommit=SystemClock.uptimeMillis();
         if(expectedSelection>=0)expectedSelection+=value.length();
-        if(!c.commitText(value,1))return;
         if(incognito || !chinese || !suggest)previous="";
         else{
             String s=previous+value;
@@ -392,35 +509,55 @@ public class YuyanIME extends InputMethodService {
             while(i>0 && s.length()-i<14 && s.charAt(i-1)>=0x3400 && s.charAt(i-1)<=0x9fff)i--;
             previous=s.substring(i);
         }
+        return true;
     }
-    private void commitLiteral(){String s=code;reset();commit(s);refresh();}
-    private void accept(){
-        if(code.isEmpty())return;
-        if(choices.isEmpty()){commitLiteral();return;}
+    private boolean commitLiteral(){
+        if(!commit(code))return false;
+        reset();refresh();return true;
+    }
+    private boolean accept(){
+        if(code.isEmpty())return true;
+        if(choices.isEmpty())return commitLiteral();
         int loops=0;
-        while(!choices.isEmpty()&&!code.isEmpty()&&loops++<12)choose(choices.get(0));
-        if(!code.isEmpty())commitLiteral();
+        while(!choices.isEmpty()&&!code.isEmpty()&&loops++<12)
+            if(!choose(choices.get(0)))return false;
+        return code.isEmpty()||commitLiteral();
     }
     private void append(String value){
         if(code.length()>=48)return;
         if(secret||!chinese||page!=TYPE){commit(value);return;}
-        code+=value;drawStrip();
+        replaceCode(caret,caret,value);
+    }
+    private void replaceCode(int from,int to,String value){
+        repairs=null;correction=null;
+        // An edit before a locked syllable invalidates that syllable and the
+        // ones to its right. Preserve the prefix even if only the tail changes.
+        while(!filter.isEmpty() && Decoder.digits(filter).length()>from)popFilter();
+        code=code.substring(0,from)+value+code.substring(to);
+        caret=from+value.length();
+        if(code.startsWith("'"))code=code.substring(1);
+        if(caret>0 && caret<code.length() && code.charAt(caret-1)=='\'' && code.charAt(caret)=='\'')
+            code=code.substring(0,caret)+code.substring(caret+1);
+        boolean was=expanded;expanded=false;drawStrip();if(was)drawKeys();
     }
     private void literal(String s){
-        boolean refresh=!code.isEmpty()||!previous.isEmpty();accept();commit(s);
+        boolean refresh=!code.isEmpty()||!previous.isEmpty();
+        if(!accept())return;
+        commit(s);
         if(refresh||!previous.isEmpty())drawStrip();
     }
     private void flipLayout(){
-        if(secret)return;
-        accept();nine=!nine;prefs.edit().putBoolean("nine",nine).apply();chinese=true;page=TYPE;previous="";refresh();
+        if(secret||!accept())return;
+        nine=!nine;prefs.edit().putBoolean("nine",nine).apply();chinese=true;page=TYPE;previous="";refresh();
     }
     private void openPage(int target){
-        if(secret&&(target==EDIT||target==EMOJI))return;
-        accept();page=page==target?TYPE:target;previous="";asciiMarks=!chinese;refresh();
+        if(secret&&(target==EDIT||target==EMOJI||target==SKINS))return;
+        if(!accept())return;
+        page=page==target?TYPE:target;previous="";asciiMarks=!chinese;refresh();
     }
     private void language(){
         if(secret){page=TYPE;chinese=false;}
-        else {accept();chinese=!chinese;page=TYPE;}
+        else {if(!accept())return;chinese=!chinese;page=TYPE;}
         upper=caps=false;previous="";refresh();
     }
     private void switchKeyboard(){
@@ -429,18 +566,25 @@ public class YuyanIME extends InputMethodService {
     }
     private void deleteOne(){
         if(!code.isEmpty()){
-            code=code.substring(0,code.length()-1);filter="";boolean was=expanded;expanded=false;drawStrip();if(was)drawKeys();return;
+            if(caret>0)replaceCode(caret-1,caret,"");
+            return;
         }
         boolean needs=!previous.isEmpty();previous="";
         sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
         if(needs)drawStrip();
     }
     private boolean repeating;
-    private final Runnable deleteLoop=new Runnable(){public void run(){if(repeating){deleteOne();handler.postDelayed(this,65);}}};
+    private boolean deletingDraft;
+    private final Runnable deleteLoop=new Runnable(){public void run(){
+        if(!repeating)return;
+        if(deletingDraft && caret==0){stopDelete();return;}
+        deleteOne();
+        if(repeating)handler.postDelayed(this,65);
+    }};
     private void stopDelete(){repeating=false;handler.removeCallbacks(deleteLoop);}
     private void back(LinearLayout row,float weight){
         TextView key=key(row,"⌫",weight,22,aux,this::deleteOne);key.setContentDescription("删除");
-        key.setOnLongClickListener(v->{repeating=true;handler.post(deleteLoop);return true;});
+        key.setOnLongClickListener(v->{deletingDraft=!code.isEmpty();repeating=true;handler.post(deleteLoop);return true;});
         key.setOnTouchListener((v,e)->{if(e.getActionMasked()==MotionEvent.ACTION_UP || e.getActionMasked()==MotionEvent.ACTION_CANCEL)stopDelete();return false;});
     }
     private String enterLabel(){
@@ -469,11 +613,20 @@ public class YuyanIME extends InputMethodService {
             public boolean onTouch(View v,MotionEvent e){
                 int action=e.getActionMasked();
                 if(action==MotionEvent.ACTION_DOWN){x=e.getX();moved=false;v.setPressed(true);return true;}
-                if(action==MotionEvent.ACTION_MOVE&&code.isEmpty()){
+                if(action==MotionEvent.ACTION_MOVE){
                     float delta=e.getX()-x;
-                    if(Math.abs(delta)>dp(14)){
-                        previous="";sendDownUpKeyEvents(delta<0?KeyEvent.KEYCODE_DPAD_LEFT:KeyEvent.KEYCODE_DPAD_RIGHT);
-                        x=e.getX();moved=true;
+                    int step=Math.max(1,dp(14));
+                    int count=(int)(delta/step);
+                    if(count!=0){
+                        x+=count*step;moved=true;
+                        if(!code.isEmpty()){
+                            caret=Math.max(0,Math.min(code.length(),caret+count));drawStrip();
+                        }else{
+                            boolean clear=!previous.isEmpty();previous="";
+                            for(int i=0;i<Math.min(8,Math.abs(count));i++)
+                                sendDownUpKeyEvents(count<0?KeyEvent.KEYCODE_DPAD_LEFT:KeyEvent.KEYCODE_DPAD_RIGHT);
+                            if(clear)drawStrip();
+                        }
                     }
                 }
                 if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
@@ -492,7 +645,7 @@ public class YuyanIME extends InputMethodService {
         key(row,chinese?"。":".",.9f,18,normal,()->literal(chinese?"。":"."));
         TextView lang=key(row,secret?"切换":chinese?"中":"英",1.18f,17,aux,secret?this::switchKeyboard:this::language);
         lang.setOnLongClickListener(v->{switchKeyboard();return true;});
-        key(row,enterLabel(),1.8f,15,TEAL,this::enter);
+        key(row,enterLabel(),1.8f,15,actionKey,this::enter);
     }
     private void drawKeys(){
         if(body==null)return;
@@ -501,6 +654,7 @@ public class YuyanIME extends InputMethodService {
         if(page==TYPE){if(nine&&chinese&&!secret)pad();else letters();bottom();return;}
         if(page==NUM){numbers();return;}
         if(page==EDIT){edit();return;}
+        if(page==SKINS){skins();return;}
         if(page==EMOJI){symbolRows(new String[][]{
             {"😀","😄","😂","🤣","😊","🥰","😍","😘"},
             {"😅","😭","😢","😎","🤔","🙃","😴","🤗"},
@@ -515,9 +669,71 @@ public class YuyanIME extends InputMethodService {
             {"@","#","$","%","&","*","/","\\","_","~"}
         });
     }
+    private void skins(){
+        LinearLayout line=null;
+        Skin[] options={Skin.PEAKS,Skin.ORBIT,Skin.CELADON,Skin.VIOLET,Skin.LIGHT,Skin.DARK,Skin.SYSTEM};
+        for(int i=0;i<options.length;i++){
+            Skin option=options[i];
+            if(i%2==0)line=row(body,keyHeight);
+            Skin.Colors c=option.colors(getResources().getConfiguration());
+            TextView swatch=key(line,option.label,1,16,c.key,()->{
+                option.save(prefs);readSettings();refresh();
+            });
+            swatch.setTextColor(c.ink);
+            swatch.setSelected(option==skin);
+            swatch.setContentDescription(option.label+(option==skin?"，已选择":""));
+            GradientDrawable tile=fill(c.key,10);
+            if(option==skin){
+                tile.setStroke(dp(2),c.action);
+                swatch.setText("✓  "+option.label);
+                swatch.setTypeface(Typeface.DEFAULT_BOLD);
+            }
+            if(option.illustrated()){
+                GradientDrawable mask=fill(Color.TRANSPARENT,10);
+                if(option==skin)mask.setStroke(dp(2),c.action);
+                LayerDrawable view=new LayerDrawable(new Drawable[]{new Scenery(option,true),mask});
+                swatch.setBackground(view);
+                swatch.setOutlineProvider(new ViewOutlineProvider(){
+                    @Override public void getOutline(View v,Outline outline){
+                        outline.setRoundRect(0,0,v.getWidth(),v.getHeight(),dp(10));
+                    }
+                });
+                swatch.setClipToOutline(true);
+                swatch.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+                swatch.setPadding(dp(16),0,0,0);
+                LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)swatch.getLayoutParams();
+                lp.setMargins(dp(4),dp(3),dp(4),dp(3));
+            }else{
+                GradientDrawable circle=fill(c.action,12);
+                circle.setBounds(0,0,dp(14),dp(14));
+                swatch.setCompoundDrawablePadding(dp(7));
+                swatch.setCompoundDrawables(circle,null,null,null);
+                swatch.setBackground(new InsetDrawable(tile,dp(4),dp(3),dp(4),dp(3)));
+                swatch.setPadding(dp(16),0,dp(16),0);
+            }
+        }
+        key(line,"完成",1,16,actionKey,()->openPage(SKINS));
+    }
+    // Hint at the long-press action without splitting the hit target. Skip
+    // these labels in landscape and for very large system text.
+    private final class CornerHint extends Drawable{
+        final String label;
+        final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        CornerHint(String label){
+            this.label=label;
+            paint.setColor(quiet);paint.setTextSize(dp(10));paint.setTextAlign(Paint.Align.RIGHT);
+        }
+        @Override public void draw(Canvas canvas){
+            Rect r=getBounds();
+            if(r.width()>=dp(28))canvas.drawText(label,r.right-dp(6),r.top+dp(14),paint);
+        }
+        @Override public void setAlpha(int alpha){paint.setAlpha(alpha);}
+        @Override public void setColorFilter(ColorFilter value){paint.setColorFilter(value);}
+        @Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}
+    }
     private void letters(){
         String[] rows={"qwertyuiop","asdfghjkl","zxcvbnm"};
-        String[] hold={"1234567890","@#¥%&-+()","！？”：；、/"};
+        String[] hold={"1234567890","@#¥%&-+()",chinese?"！？”：；、/":"!?\";:~/"};
         for(int i=0;i<rows.length;i++){
             LinearLayout row=row(body,keyHeight);
             if(i==1)row.setPadding(dp(16),0,dp(16),0);
@@ -534,6 +750,11 @@ public class YuyanIME extends InputMethodService {
                 TextView v=key(row,ch,1,21,normal,()->{
                     append(ch);if(!chinese&&upper&&!caps){upper=false;drawKeys();}
                 });
+                if(!landscape && getResources().getConfiguration().fontScale<=1.2f){
+                    v.setForeground(new CornerHint(alt));
+                    v.setPadding(0,dp(6),0,0);
+                }
+                v.setContentDescription(ch+"，长按 "+alt);
                 v.setOnLongClickListener(x->{literal(alt);return true;});
             }
             if(i==2)back(row,1.48f);
@@ -541,7 +762,7 @@ public class YuyanIME extends InputMethodService {
     }
     private void split(){
         if(code.isEmpty()){literal("'");return;}
-        if(!code.endsWith("'"))append("'");
+        if(caret>0 && code.charAt(caret-1)!='\'' && (caret==code.length()||code.charAt(caret)!='\''))append("'");
     }
     private void pad(){
         String[] groups={"分词","ABC","DEF","GHI","JKL","MNO","PQRS","TUV","WXYZ"};
@@ -555,6 +776,13 @@ public class YuyanIME extends InputMethodService {
                 TextView v=key(row,n==0?groups[n]:digit+"  "+groups[n],1,n==0?16:17,normal,()->{
                     if(n==0)split();else append(digit);
                 });
+                if(n>0){
+                    SpannableString label=new SpannableString(v.getText());
+                    label.setSpan(new android.text.style.ForegroundColorSpan(quiet),0,1,0);
+                    label.setSpan(new android.text.style.RelativeSizeSpan(.8f),0,1,0);
+                    label.setSpan(new android.text.style.StyleSpan(Typeface.BOLD),3,label.length(),0);
+                    v.setText(label);
+                }
                 v.setOnLongClickListener(x->{literal(digit);return true;});
             }
             if(i==0)back(row,.68f);
@@ -570,7 +798,7 @@ public class YuyanIME extends InputMethodService {
             if(i==0)back(row,1);
             if(i==1)key(row,"符号",1,15,aux,()->openPage(MARK));
             if(i==2)key(row,"ABC",1,15,aux,()->openPage(NUM));
-            if(i==3)key(row,enterLabel(),1,15,TEAL,this::enter);
+            if(i==3)key(row,enterLabel(),1,15,actionKey,this::enter);
         }
     }
     private void symbolRows(String[][] rows){
@@ -579,10 +807,10 @@ public class YuyanIME extends InputMethodService {
             for(String s:group)key(row,s,1,page==EMOJI?23:20,normal,()->literal(s));
         }
         LinearLayout last=row(body,keyHeight);
-        key(last,"返回",1.4f,16,TEAL,()->openPage(page));
+        key(last,"返回",1.4f,16,actionKey,()->openPage(page));
         if(page==MARK)key(last,asciiMarks?"中文":"英文",1.2f,15,aux,()->{asciiMarks=!asciiMarks;drawKeys();});
         key(last,"123",1.2f,16,aux,()->openPage(NUM));
-        space(last,3);back(last,1.2f);key(last,enterLabel(),1.3f,15,TEAL,this::enter);
+        space(last,3);back(last,1.2f);key(last,enterLabel(),1.3f,15,actionKey,this::enter);
     }
     private void context(int id){
         InputConnection c=getCurrentInputConnection();if(c!=null&&!secret)c.performContextMenuAction(id);
@@ -602,11 +830,41 @@ public class YuyanIME extends InputMethodService {
         key(third,"↓",1,22,normal,()->sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_DOWN));
         key(third,"→",1,22,normal,()->sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT));
         LinearLayout last=row(body,keyHeight);
-        key(last,"返回",1.1f,16,TEAL,()->openPage(EDIT));space(last,2);back(last,1);
+        key(last,"返回",1.1f,16,actionKey,()->openPage(EDIT));space(last,2);back(last,1);
+    }
+    // Search only on demand. A preview changes one reading, then decodes the
+    // entire sequence again. Keep the original keystrokes until explicit commit.
+    private void repair(){
+        if(correction!=null){
+            correction=null;expanded=false;refresh();return;
+        }
+        if(repairs!=null){repairs=null;expanded=false;refresh();return;}
+        repairs=model.corrections(code,filter,incognito?"":previous);
+        if(repairs.isEmpty()){
+            repairs=null;
+            Toast.makeText(this,"没有其他同码读音，可滑动空格修改数字",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        expanded=true;refresh();
     }
     private void expandedKeys(){
         ScrollView sv=new ScrollView(this);
         LinearLayout lines=column();sv.addView(lines);body.addView(sv,new LinearLayout.LayoutParams(-1,dp(keyHeight*4)));
+        if(repairs!=null){
+            sv.setVerticalScrollBarEnabled(true);
+            for(Decoder.Correction item:repairs){
+                LinearLayout l=row(lines,keyHeight);
+                Runnable select=()->{
+                    if(repairs==null || !repairs.contains(item))return;
+                    correction=item;repairs=null;expanded=false;refresh();
+                };
+                String range="第"+(item.index+1)+"字  "+item.from+" → "+item.to;
+                key(l,range,1,15,mint,select);
+                TextView sentence=key(l,item.text,1.25f,18,normal,select);
+                sentence.setContentDescription("预览"+item.text+"，选择后仍需确认上屏");
+            }
+            return;
+        }
         int n=choices.size();
         for(int first=0;first<n;){
             int count=0,units=0;

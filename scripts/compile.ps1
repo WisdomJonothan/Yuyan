@@ -6,6 +6,7 @@ param(
     [switch]$Console,
     [switch]$Setup,
     [switch]$TestPipe,
+    [switch]$PracticeOnly,
     [string[]]$Extra = @()
 )
 $ErrorActionPreference = "Stop"
@@ -23,6 +24,10 @@ try {
     $target = if ($Console) {"exe"} else {"winexe"}
     $files = @(Get-ChildItem src -Filter *.cs | ForEach-Object { $_.FullName }) + $Extra
     $options = @()
+    if ($PracticeOnly) {
+        if($Entry -ne "Yuyan.Program" -or $Setup){throw "PracticeOnly requires the desktop app."}
+        $options += "/define:YUYAN_PREVIEW"
+    }
     if ($TestPipe) {
         if($Entry -ne "Yuyan.Transport") {throw "Test pipe is only for the test host."}
         $options += "/define:YUYAN_QA"

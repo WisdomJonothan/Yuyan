@@ -66,7 +66,7 @@ $env:ANDROID_HOME = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
 .\scripts\build.ps1 -Target Android
 ```
 
-这个流程使用 `javac`、D8、AAPT2、zipalign 和 apksigner，自动执行九键与二十六键解码测试、签名及对齐验证，并列出 APK 权限。调试包在 `artifacts\Yuyan-0.1.0-Android-debug.apk`，调试密钥在 `.cache\debug.p12`。调试密钥仅用于开发。每次运行都会创建独立的临时打包目录并在退出时清理本次目录。构建中断时可以保留之前验证通过的 APK。
+这个流程使用 `javac`、D8、AAPT2、zipalign 和 apksigner，自动执行九键与二十六键解码测试、签名及对齐验证，并列出 APK 权限。调试包在 `artifacts\Yuyan-0.1.3-Android-debug.apk`，调试密钥在 `.cache\debug.p12`。调试密钥仅用于开发。每次运行都会创建独立的临时打包目录并在退出时清理本次目录。构建中断时可以保留之前验证通过的 APK。
 
 ### 界面回归
 
@@ -92,14 +92,16 @@ try {
     $env:YUYAN_STORE_PASS = $null
     $password.Dispose()
 }
-.\scripts\test-android-ui.ps1 -Apk 'artifacts\Yuyan-0.1.0-Android.apk'
+.\scripts\test-android-ui.ps1 -Apk 'artifacts\Yuyan-0.1.3-Android.apk'
 ```
 
 独立脚本 `.\scripts\android.ps1 -Release -SkipData` 使用相同的签名参数，适合复用现有移动词库。调试包和正式包签名不同，不能直接覆盖安装。不同签名、SDK 和词库版本生成的文件校验值可能不同。
 
 ## 发布前核对
 
-在 Windows 和安卓正式包均已生成后，执行以下命令打包 iOS 源码、验证各端词库和版权声明、核对 Windows 安装程序的嵌入内容，并为四份文件生成完整校验清单和单独的 Windows 校验清单。0.1.2 只更新 Windows，两个手机包的版本仍为 0.1.0。
+Windows、Android 和 iOS 源码包统一使用 0.1.3。Windows 便携包与注册版的进程和设置分开，不含注册所需的组件。独立开发测试包的命令见[试用指南](preview.md)。
+
+在 Windows 和安卓正式包均已生成后，执行以下命令打包 iOS 源码、验证各端词库和版权声明、核对 Windows 安装程序的嵌入内容，并为四份文件生成完整校验清单和单独的 Windows 校验清单。
 
 ```powershell
 $py = .\scripts\build.ps1 -Target Python

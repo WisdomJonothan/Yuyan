@@ -10,15 +10,29 @@ namespace Yuyan;
 internal sealed class Options
 {
     internal static readonly string Home = Path.Combine(Environment.GetFolderPath(
-        Environment.SpecialFolder.LocalApplicationData), "Yuyan");
+        Environment.SpecialFolder.LocalApplicationData), Program.PracticeOnly ? "YuyanPreview" : "Yuyan");
     internal static string Config => Path.Combine(Home, "settings.json");
     public bool Model { get; set; } = true;
     public bool Completion { get; set; } = true;
     public bool ContextRank { get; set; } = true;
     public bool Remember { get; set; } = true;
     public bool ChinesePunctuation { get; set; } = true;
-    public bool Dark { get; set; }
-    public bool Large { get; set; }
+    private string skin;
+    private int? fontSize;
+    public string CandidateSkin
+    {
+        get => skin ?? "system";
+        set => skin = Array.Exists(Palette.Skins, s => s.Id == value) ? value : "system";
+    }
+    public int CandidateSize
+    {
+        get => fontSize ?? 16;
+        set => fontSize = value is 16 or 19 or 22 ? value : 16;
+    }
+    public bool Vertical { get; set; }
+    // Read the 0.1.2 settings once. The serializer omits write-only members.
+    public bool Dark { set => skin ??= value ? "dark" : "light"; }
+    public bool Large { set => fontSize ??= value ? 22 : 16; }
     public bool Traditional { get; set; }
     public bool English { get; set; } = true;
     public bool Emoji { get; set; } = true;

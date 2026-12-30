@@ -80,7 +80,7 @@
         test]]];
     [body addArrangedSubview:[self card:@[
         [self line:@"使用技巧" style:UIFontTextStyleHeadline shade:UIColor.labelColor],
-        [self line:@"• 点九键上方的拼音限定首音节。\n• 点 ⌄ 展开候选，点 × 清空拼音。\n• 左右滑动空格键移动光标。\n• 在键盘内的「设置」调整高度和联想。" style:UIFontTextStyleBody shade:UIColor.labelColor]]]];
+        [self line:@"• 九键输入 92626，点 zao 或 wan 在「早安」和「晚安」间选。可接着点下一个音节，点 ↶ 撤回一步。\n• 26 键输入 xian，依次点 xi 和 an 选「西安」。点 ⌄ 展开候选，点 × 清空拼音。\n• 打错中间一个键时，左右滑空格移动拼音光标，删除后重新输入。没有拼音时可移动正文光标。\n• 键盘「设置」里可以换皮肤、调整高度和关闭联想。" style:UIFontTextStyleBody shade:UIColor.labelColor]]]];
     [body addArrangedSubview:[self line:@"键盘离线运行，联想来自本地词库和预先生成的数据。设置仅保存在键盘内，选词记忆随进程退出清除。打开隐私模式会立即清除记忆并暂停联想。" style:UIFontTextStyleFootnote shade:UIColor.secondaryLabelColor]];
     UIButton *notice=[UIButton buttonWithType:UIButtonTypeSystem];
     [notice setTitle:@"开源许可与致谢" forState:UIControlStateNormal];

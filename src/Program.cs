@@ -10,15 +10,21 @@ using Timer = System.Windows.Forms.Timer;
 [assembly: AssemblyTitle("语燕拼音")]
 [assembly: AssemblyProduct("Yuyan")]
 [assembly: AssemblyCompany("Yuyan contributors")]
-[assembly: AssemblyVersion("0.1.2.0")]
-[assembly: AssemblyFileVersion("0.1.2.0")]
+[assembly: AssemblyVersion("0.1.3.0")]
+[assembly: AssemblyFileVersion("0.1.3.0")]
 
 namespace Yuyan;
 
 internal static class Program
 {
-    internal const string Version = "0.1.2";
-    internal const string AppId = @"Local\Yuyan.1";
+    internal const string Version = "0.1.3";
+#if YUYAN_PREVIEW
+    internal static readonly bool PracticeOnly = true;
+#else
+    internal static readonly bool PracticeOnly = false;
+#endif
+    internal static readonly string AppId = PracticeOnly ? @"Local\Yuyan.Preview.1" : @"Local\Yuyan.1";
+    internal static string Title => PracticeOnly ? "语燕试用版" : "语燕拼音";
     [STAThread]
     internal static int Main(string[] args)
     {
@@ -89,6 +95,7 @@ internal sealed class Host : ApplicationContext
             AfterInput(k==Keys.ShiftKey);
         };
         panel.SaveOptions+=Save;
+        panel.SaveAppearance+=Persist;
         panel.Privacy+=ChangePrivacy;
         panel.ShowSetup+=()=>{
             using var form=new ModelWindow();
@@ -112,7 +119,7 @@ internal sealed class Host : ApplicationContext
         };
         refine.Tick+=(_,_)=>{refine.Stop();engine.Refine();};
         idle.Start();
-        channel=new Channel(panel, Receive);
+        if (!Program.PracticeOnly) channel=new Channel(panel, Receive);
         wakeHandle=ThreadPool.RegisterWaitForSingleObject(wake,(_,_)=>Dispatch(panel.Reveal),null,-1,false);
         quitHandle=ThreadPool.RegisterWaitForSingleObject(quit,(_,_)=>Dispatch(ExitThread),null,-1,false);
         if(!background) panel.Reveal();
@@ -127,8 +134,9 @@ internal sealed class Host : ApplicationContext
     private NotifyIcon MakeTray()
     {
         var menu=new ContextMenuStrip{ShowImageMargin=false,Font=new Font("Microsoft YaHei UI",10)};
-        menu.Items.Add("语燕拼音 · 试打",null,(_,_)=>{panel.Go(0);panel.Reveal();});
+        menu.Items.Add(Program.Title+" · 试打",null,(_,_)=>{panel.Go(0);panel.Reveal();});
         menu.Items.Add("输入设置",null,(_,_)=>{panel.Go(1);panel.Reveal();});
+        menu.Items.Add("候选窗外观",null,(_,_)=>{panel.Go(4);panel.Reveal();});
         menu.Items.Add("快捷短语",null,(_,_)=>{panel.Go(2);panel.Reveal();});
         menu.Items.Add(new ToolStripSeparator());
         privacy=new ToolStripMenuItem("隐私模式");
@@ -144,7 +152,7 @@ internal sealed class Host : ApplicationContext
         menu.Items.Add("退出语燕",null,(_,_)=>ConfirmExit());
         var icon=new NotifyIcon {
             Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath),
-            Text="语燕拼音 · 双击打开", ContextMenuStrip=menu,Visible=true
+            Text=Program.Title+" · 双击打开", ContextMenuStrip=menu,Visible=true
         };
         icon.DoubleClick+=(_,_)=>panel.Reveal();
         return icon;
@@ -152,6 +160,7 @@ internal sealed class Host : ApplicationContext
 
     private void ConfirmExit()
     {
+        if(Program.PracticeOnly){ExitThread();return;}
         if(MessageBox.Show("退出后语燕将暂停输入。可从开始菜单重新打开。确认退出？","语燕",
             MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes) ExitThread();
     }
@@ -171,7 +180,7 @@ internal sealed class Host : ApplicationContext
     private void ChangePrivacy(bool value)
     {
         Reset();engine.SetPrivate(value);privacy.Checked=value;
-        tray.Text=value ? "语燕拼音 · 隐私模式" : "语燕拼音 · 双击打开";
+        tray.Text=Program.Title+(value ? " · 隐私模式" : " · 双击打开");
         panel.UpdateState();
     }
     private void Reset()
@@ -265,7 +274,7 @@ internal sealed class Host : ApplicationContext
             closing=true;
             wakeHandle.Unregister(null);quitHandle.Unregister(null);
             idle.Stop();refine.Stop();
-            channel.Dispose();
+            channel?.Dispose();
             tray.Visible=false;
             tray.ContextMenuStrip.Dispose();tray.Icon.Dispose();tray.Dispose();
             popup.Dispose();

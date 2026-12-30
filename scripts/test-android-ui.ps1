@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$Qa, [string]$Apk="artifacts\Yuyan-0.1.0-Android-debug.apk")
+param([string]$Qa, [string]$Apk="artifacts\Yuyan-0.1.3-Android-debug.apk")
 $ErrorActionPreference="Stop"
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try{

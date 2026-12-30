@@ -1,5 +1,73 @@
 # 语燕拼音实测记录
 
+## 0.1.3 与上一公开版
+
+在未参与这轮调参的 [1,000 条短句](../tests/tatoeba-release.ids)上，按相同顺序逐键输入整句全拼或九键数字。最后一键后整条候选与原句相同才计为正确。逐句核对新旧两版，区分改对和改错。表中每个数字都是句数。
+
+| 输入方式 | 首选旧版 → 新版 | 前五旧版 → 新版 | 首选从错变对 | 首选从对变错 |
+| --- | ---: | ---: | ---: | ---: |
+| 手机九键 | 391 → 468 | 658 → 710 | 87 | 10 |
+| 手机 26 键 | 619 → 655 | 854 → 869 | 50 | 14 |
+| Windows 全拼 | 649 → 655 | 649 → 699 | 7 | 1 |
+
+旧版源码为 v0.1.2，其中手机代码对应 0.1.0。两版使用相同词库与离线联想表，关闭 Windows 实时模型，没有预设前文、个人记录、指定读音或时间提示。安卓 Java 和 iOS C++ 解码核心在 Windows 运行，新版五组样本的计数相同。
+
+样本来自 [Tatoeba 普通话导出](https://tatoeba.org/en/downloads)。先固定编号，再测试新版。每句 4–10 个汉字，按项目字表筛掉多音字。跳过下方四组已使用过的九键码，也排除组内重复码。这次验证和之前的 250、500 句取自同一来源，不能代表自然聊天、专业名词和中英混输。继续开发时应另外保留新样本。
+
+搜索更多切分增加了计算量。1,000 句共 18,162 键，同一台电脑上的每键处理时间中位数，Java 九键约 0.18 → 0.29 毫秒，26 键约 0.09 → 0.14 毫秒，Windows 全拼约 0.37 → 0.51 毫秒。测试未隔离其他进程，不含触摸、跨进程传输和绘制。尚未测量真人打字耗时、退格数或手机耗电。
+
+### 用过的开发样例
+
+每格依次为「首选命中 / 前五命中」。这些样例在开发时反复使用，不能当成新的独立测试。
+
+| 任务 | 句数 | Windows 旧版 | Windows 新版 | 26 键旧版 | 26 键新版 | 九键旧版 | 九键新版 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [常用短语和简拼](../tests/typing.tsv) | 55 | 53 / 55 | 53 / 55 | 53 / 55 | 53 / 55 | 47 / 53 | 47 / 53 |
+| [日常表达](../tests/holdout.tsv) | 60 | 52 / 52 | 54 / 56 | 52 / 58 | 53 / 59 | 39 / 52 | 39 / 54 |
+| [原有外部短句](../tests/tatoeba.ids) | 250 | 172 / 173 | 175 / 184 | 162 / 221 | 177 / 226 | 104 / 152 | 125 / 174 |
+| [追加外部短句](../tests/tatoeba-extra.ids) | 500 | 346 / 347 | 353 / 372 | 327 / 432 | 349 / 449 | 215 / 338 | 263 / 372 |
+
+### 九键选音节能帮多少忙
+
+额外诊断使用字表已知的正确读音，对同一条输入尝试不限定、限定第一个音节、限定前两个音节，逐句取其中最好的结果。追加 500 句进入前五的理想上限依次为 372、379、392 句，原 250 句为 174、181、191 句。该测试假设知道目标读音和何时停手，未计算滚动、选错、纠正成本，不计入自动首选成绩。
+
+安卓「纠音」会给出最多六个不同位置的同码替换。假定用户能知道哪一个读音正确，在不改和只改一处之间逐句取最优，500 句的首选上限为 323 句、前五上限为 401 句。旧 250 句的结果是 157、202。追加 500 句中原本翻完候选也找不到的 80 句，有 8 句能用这个办法进前五。它不等于自动命中率或真人操作成功率。只有安卓支持这项功能。
+
+### Windows 与界面复核
+
+在[第三页选词测试](../tests/Paging.cs)中，15 个常见拼音分别选择第三页第一项再输入同一拼音，回到首位的次数从 1 到 15。另用晚到的模拟建议验证翻页返回后「回复、恢复」的编号保持不变，Tab 仍可采纳「恢复」。该回归只衡量本次运行的记忆及候选稳定性。
+
+本地验证覆盖 Windows 七种外观选项、三档字号、两种排列和四档缩放的 168 种组合、5,000 次按键、32 与 64 位隔离输入。安卓使用 Robolectric API 28 和 35，最终通过 45 项检查，包含编辑器拒绝写入时保留拼音、长按删除、拼音中间改键、锁定与撤销、短语、密码保护和原生截图。iOS 已检查离线解码、随机编辑、资源与工程结构。系统版升级、实际手机触摸及 iOS SDK 编译待测。
+
+### 复测整句解码
+
+先按[构建说明](build.md)生成 out/mobile、out/data 和词库缓存。用 PowerShell 7、JDK 17 在当前仓库运行以下命令。复测旧版手机时，把 $codeRoot 改成单独检出的 v0.1.2 目录，两版使用同一套资源。旧 Windows 测试只支持 --external，需在单独的旧版目录把待测 TSV 复制为 out/tatoeba.tsv，再运行 .\scripts\test.ps1 -External。脚本只保存固定编号和校验值，源站内容变化时会拒绝对比。
+
+```powershell
+$py = .\scripts\build.ps1 -Target Python
+& $py scripts/sample.py
+if ($LASTEXITCODE) { throw "原有样本不匹配" }
+& $py scripts/sample.py --extra
+if ($LASTEXITCODE) { throw "新增样本不匹配" }
+& $py scripts/sample.py --release-sample
+if ($LASTEXITCODE) { throw "发布样本不匹配" }
+.\scripts\test.ps1
+.\out\Checks.exe --external --extra --release-sample
+if ($LASTEXITCODE) { throw "Windows 整句测试失败" }
+$codeRoot = $PWD.Path
+$java = Join-Path $env:JAVA_HOME bin/java.exe
+$javac = Join-Path $env:JAVA_HOME bin/javac.exe
+$decoder = "$codeRoot/mobile/android/src/io/github/wisdomjonothan/yuyan/Decoder.java"
+& $javac --release 8 -encoding UTF-8 -d out/bench $decoder "$codeRoot/mobile/tests/TestDecoder.java"
+if ($LASTEXITCODE) { throw "编译失败" }
+foreach ($set in 'tests/typing.tsv','tests/holdout.tsv','out/tatoeba.tsv','out/tatoeba-extra.tsv','out/tatoeba-release.tsv') {
+    & $java "-Dfile.encoding=UTF-8" -cp out/bench TestDecoder out/mobile out/data/joins.bin $set
+    if ($LASTEXITCODE) { throw "解码测试失败" }
+}
+```
+
+新版 Java 测试在 -cp 前增加 `"-DlockReadings=$env:YUYAN_CACHE/8105.dict.yaml"` 可对外部短句额外运行选音节诊断。若没有指定缓存目录，路径改用 `.cache/8105.dict.yaml`。iOS 见[解码器复测](ios.md)，在命令最后追加三份外部 TSV 路径。
+
 ## Windows 0.1.1 连续输入改动
 
 0.1.0 注册版在 15 毫秒间隔回放时曾连续两次在第二句提交超时。0.1.1 改为在同一组合里合并排队的字母，保留所有编辑键和选词键的顺序。输入法切换、隐私检查和候选选择均保留在原有输入路径。测试客户端同时改为按绝对路径核对 DLL，避免当前系统也使用语燕时误载已注册版本。

@@ -1,7 +1,8 @@
 #requires -Version 7.2
 [CmdletBinding()]
-param([switch]$Release,[switch]$SkipData,[switch]$CheckOnly,[string]$Python=$env:YUYAN_PYTHON)
+param([switch]$Release,[switch]$SkipData,[switch]$CheckOnly,[switch]$Preview,[string]$Python=$env:YUYAN_PYTHON)
 $ErrorActionPreference="Stop"
+if($Preview -and $Release){throw "Preview is a separate debug app. Do not sign it for production."}
 $Python=& "$PSScriptRoot\build.ps1" -Target Python -Python $Python
 $stage=$null
 Push-Location (Split-Path $PSScriptRoot -Parent)
@@ -49,7 +50,16 @@ try {
     Assert-AndroidExit "D8"
     & "$kit\aapt2.exe" compile --dir mobile\android\res -o "$build\res.zip"
     Assert-AndroidExit "Resource compilation"
-    & "$kit\aapt2.exe" link -o "$build\base.apk" -I $android --manifest mobile\android\AndroidManifest.xml "$build\res.zip"
+    $manifest="mobile\android\AndroidManifest.xml"
+    $linkOptions=@()
+    if($Preview){
+        # AAPT2 expands the original activity and service names before renaming.
+        $xml=(Get-Content -Raw -Encoding utf8 -LiteralPath $manifest).Replace('@string/app_name','语燕试用版')
+        $manifest="$build\AndroidManifest.xml"
+        Set-Content -LiteralPath $manifest -Value $xml -Encoding utf8
+        $linkOptions=@("--rename-manifest-package","io.github.wisdomjonothan.yuyan.preview")
+    }
+    & "$kit\aapt2.exe" link -o "$build\base.apk" -I $android --manifest $manifest @linkOptions "$build\res.zip"
     Assert-AndroidExit "Android manifest"
     & $Python scripts\apk.py $build
     Assert-AndroidExit "APK packaging"
@@ -57,13 +67,14 @@ try {
     Assert-AndroidExit "Zipalign"
     $store=$env:YUYAN_KEYSTORE
     $aliasName="yuyan"
-    $releaseName="Yuyan-0.1.0-Android.apk"
+    $releaseName="Yuyan-0.1.3-Android.apk"
     $passArg="env:YUYAN_STORE_PASS"
     if(!$Release){
         New-Item -ItemType Directory -Force -Path .cache | Out-Null
-        $store=".cache\debug.p12"
+        $store=if($Preview){".cache\preview.p12"}else{".cache\debug.p12"}
         $passArg="pass:android"
-        $releaseName="Yuyan-0.1.0-Android-debug.apk"
+        $releaseName="Yuyan-0.1.3-Android-debug.apk"
+        if($Preview){$releaseName="Yuyan-Android-Preview.apk"}
         if(!(Test-Path -LiteralPath $store)){
             & $keytool -genkeypair -storetype PKCS12 -keystore $store -storepass android -keypass android -alias $aliasName -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Android Debug, O=Android, C=US"
             Assert-AndroidExit "Debug signing identity"

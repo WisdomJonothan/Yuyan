@@ -14,17 +14,14 @@ internal sealed class CandidateWindow : Form
     private readonly List<(Rectangle Area, int Index, string Text)> cells = new();
     private string title = "", hint = "", tag = "";
     private int active, over = -99, header, controls, tagWidth;
+    private Rectangle illustration;
     private float scale = 1;
     private Font textFont, smallFont, titleFont;
-    private bool large;
+    private Palette palette;
+    private int fontSize;
     private int D(int n) => (int)Math.Round(n * scale);
-    private Color Tone(int light, int dark) => Color.FromArgb(unchecked((int)0xFF000000) | (options.Dark ? dark : light));
-    private Color Surface => Tone(0xFDFEFE,0x222B35);
-    private Color Ink => Tone(0x182833,0xF0F5F8);
-    private Color Subtle => Tone(0x596B7B,0xA4B4C2);
-    private Color Accent => Tone(0x096A66,0x8CDFCD);
-    private Color Hover => Tone(0xE5F1F0,0x30454D);
-    private int Prefix => D(large ? 23 : 19);
+    private int Step => (fontSize-16)/3;
+    private int Prefix => D(19+Step*2);
     private bool Paging => options.Page > 0 || options.HasMore;
     private bool Toast => options.Toast.Length != 0;
     internal event Action<int> Chosen;
@@ -52,13 +49,13 @@ internal sealed class CandidateWindow : Form
 
     private void SetupFonts(float ratio)
     {
-        if (textFont != null && Math.Abs(ratio - scale) < .01 && large == options.Large) return;
+        if (textFont != null && Math.Abs(ratio - scale) < .01 && fontSize == options.FontSize) return;
         scale = ratio;
-        large = options.Large;
+        fontSize = options.FontSize;
         textFont?.Dispose(); smallFont?.Dispose(); titleFont?.Dispose();
-        textFont = Style.Font((large ? 22 : 16) * scale);
-        titleFont = Style.Font((large ? 15 : 13) * scale);
-        smallFont = new Font("Segoe UI", (large ? 13 : 11.5f) * scale, GraphicsUnit.Pixel);
+        textFont = Style.Font(fontSize * scale);
+        titleFont = Style.Font((13+Step) * scale);
+        smallFont = new Font("Segoe UI", (11.5f+Step*.75f) * scale, GraphicsUnit.Pixel);
     }
     internal void Present(Frame frame)
     {
@@ -73,7 +70,7 @@ internal sealed class CandidateWindow : Form
             using var path = Style.Round(new Rectangle(Point.Empty,bounds.Size),D(9));
             var old = Region; Region = new Region(path); old?.Dispose();
         }
-        BackColor = Surface;
+        BackColor = palette.Surface;
         if (!Visible) Show();
         Invalidate();
     }
@@ -82,6 +79,7 @@ internal sealed class CandidateWindow : Form
     internal Rectangle LayoutPopup(Frame frame, Rectangle work, float dpi)
     {
         options=frame;
+        palette=Palette.Resolve(frame.Skin);
         SetupFonts(dpi);
         // The .NET Framework overload without a device context adds side
         // bearings even with NoPadding, unlike the actual DrawText call.
@@ -89,27 +87,31 @@ internal sealed class CandidateWindow : Form
         int Measure(string s, Font font) => TextRenderer.MeasureText(metrics,s,font,Size.Empty,
             TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width;
         cells.Clear(); over=-99; active=frame.Highlight;
+        illustration=Rectangle.Empty;
         title = Toast ? frame.Toast : frame.Title;
         hint = frame.Hint;
         bool list = !Toast && frame.Composing;
         tag = list && frame.Items.Length!=0 ? frame.Tag : "";
-        int margin=D(5), gap=D(3), row=D(large ? 37 : 29);
+        int margin=D(5), gap=D(3), row=D(29+Step*4);
         int available=Math.Min(D(780),work.Width-4);
         int w=0, h=0;
-        header=D(large ? 31 : 25);
+        header=D(25+Step*3);
         controls=list && Paging ? D(60) : 0;
         tagWidth=tag.Length==0 ? 0 : Measure(tag,smallFont)+D(tag=="语境" ? 19 : 8);
         if (Toast)
         {
-            w=Measure(title,textFont)+D(20); h=D(large ? 38 : 32);
+            w=Measure(title,textFont)+D(20); h=D(32+Step*3);
         }
         else if (list)
         {
-            int x=margin,y=header;
+            int x=margin,y=header,longest=0;
+            bool vertical=frame.Vertical && header+margin+(row+gap)*
+                (frame.Items.Length+(hint.Length>0 ? 1 : 0))<=work.Height;
             foreach (var display in frame.Items)
             {
                 int width=Math.Min(Measure(display,textFont)+Prefix+D(10),available-2*margin);
-                if (x+width>available-margin && x>margin) { x=margin; y+=row+gap; }
+                longest=Math.Max(longest,width);
+                if ((vertical || x+width>available-margin) && x>margin) { x=margin; y+=row+gap; }
                 cells.Add((new Rectangle(x,y,width,row),cells.Count,display));
                 w=Math.Max(w,x+width+margin);
                 x+=width+gap;
@@ -129,8 +131,35 @@ internal sealed class CandidateWindow : Form
                 title=(start>0 ? "…" : "")+title.Substring(start,end-start)+(end<title.Length ? "…" : "");
             }
             w=Math.Max(w,Measure(title,titleFont)+controls+tagWidth+D(29));
-            if(frame.Items.Length==0) h=header=D(large ? 38 : 32);
+            if(frame.Items.Length==0) h=header=D(32+Step*3);
             else h=y+row+margin;
+            if (vertical)
+            {
+                // The full row is clickable, including the space past shorter words.
+                w=Math.Min(available,Math.Max(w,Math.Max(D(158),Measure(hint,textFont)+D(57))));
+                for (int i=0;i<cells.Count;i++)
+                {
+                    var cell=cells[i];
+                    cell.Area.Width=w-2*margin;
+                    cells[i]=cell;
+                }
+            }
+            if (palette.Illustrated && frame.Items.Length!=0)
+            {
+                // Draw only in measured whitespace. No extra rows, smaller
+                // click targets or hidden text, even with a long preedit.
+                int leftEdge=Measure(title,titleFont)+D(22);
+                int space=Math.Min(w,available)-leftEdge-controls-tagWidth-D(13);
+                int band=Math.Min(D(145),space);
+                if (band>=D(57))
+                    illustration=new Rectangle(leftEdge+(space-band)/2,D(1),band,header-D(2));
+                else if (vertical && frame.Items.Length>=3 && w-longest>D(48))
+                {
+                    band=w-longest-D(9);
+                    int height=Math.Min(band/2,row*2);
+                    illustration=new Rectangle(longest+D(4),h-height-D(6),band,height);
+                }
+            }
         }
         if (hint.Length>0) w=Math.Max(w,Measure(hint,textFont)+D(57));
         w=Math.Min(w,available);
@@ -176,7 +205,7 @@ internal sealed class CandidateWindow : Form
     private void Chevron(Graphics g, int x, bool next, bool enabled)
     {
         int y=header/2, d=D(3)*(next ? 1 : -1);
-        using var pen=new Pen(enabled ? Subtle : Tone(0xCCD5DC,0x4A5866),1.25f*scale)
+        using var pen=new Pen(enabled ? palette.Subtle : palette.Edge,1.25f*scale)
             { StartCap=LineCap.Round,EndCap=LineCap.Round,LineJoin=LineJoin.Round };
         g.DrawLines(pen,new Point[]{new(x-d/2,y-D(3)),new(x+d/2,y),new(x-d/2,y+D(3))});
     }
@@ -185,18 +214,18 @@ internal sealed class CandidateWindow : Form
     {
         int left=D(12), right=Width-controls-tagWidth-D(8);
         var rect=new Rectangle(left,0,Math.Max(1,right-left),header);
-        TextRenderer.DrawText(g,title,titleFont,rect,Tone(0x344857,0xC1D0DB),Style.Format);
+        TextRenderer.DrawText(g,title,titleFont,rect,palette.Ink,Style.Format);
         if (tag.Length!=0)
         {
             if (tag=="语境")
             {
                 int x=right+D(6), y=header/2, r=D(5), inset=D(2);
-                using var sparkle=new SolidBrush(Accent);
+                using var sparkle=new SolidBrush(palette.Accent);
                 g.FillPolygon(sparkle,new Point[]{new(x,y-r),new(x+inset,y-inset),new(x+r,y),
                     new(x+inset,y+inset),new(x,y+r),new(x-inset,y+inset),new(x-r,y),new(x-inset,y-inset)});
             }
             TextRenderer.DrawText(g,tag,smallFont,new Rectangle(right,0,tagWidth-D(3),header),
-                Accent,Style.Format|TextFormatFlags.Right);
+                palette.Accent,Style.Format|TextFormatFlags.Right);
         }
         if (controls==0) return;
         foreach (var cell in cells)
@@ -204,24 +233,25 @@ internal sealed class CandidateWindow : Form
             {
                 var area=cell.Area;
                 area.Inflate(-D(1),-D(3));
-                Style.Fill(g,area,D(5),Hover);
+                Style.Fill(g,area,D(5),palette.Hover);
             }
         Chevron(g,Width-D(49),false,options.Page>0);
         Chevron(g,Width-D(15),true,options.HasMore);
         TextRenderer.DrawText(g,(options.Page+1).ToString(),smallFont,
-            new Rectangle(Width-D(42),0,D(20),header),Subtle,Center);
+            new Rectangle(Width-D(42),0,D(20),header),palette.Subtle,Center);
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var g=e.Graphics;
         g.SmoothingMode=SmoothingMode.AntiAlias;
-        Panel(g,new Rectangle(0,0,Width-1,Height-1),9,Surface,Tone(0xF5F8FA,0x19212B),Tone(0xCCD6DD,0x42505F));
+        Panel(g,new Rectangle(0,0,Width-1,Height-1),9,palette.Surface,palette.Base,palette.Edge);
         if (Toast)
         {
-            TextRenderer.DrawText(g,title,textFont,ClientRectangle,Accent,Center);
+            TextRenderer.DrawText(g,title,textFont,ClientRectangle,palette.Accent,Center);
             return;
         }
+        if (!illustration.IsEmpty) Scenery.Draw(g,illustration,palette);
         if (options.Composing) Heading(g);
         foreach (var cell in cells)
         {
@@ -229,26 +259,26 @@ internal sealed class CandidateWindow : Form
             var r=cell.Area;
             bool selected=cell.Index==active;
             if (selected)
-                Panel(g,r,6,Tone(0x127D77,0x9BE8D6),Tone(0x09635F,0x75CFBF),Tone(0x096864,0x9FE8D8));
-            else if (cell.Index==over) Style.Fill(g,r,D(6),Hover);
+                Panel(g,r,6,palette.Selection,palette.Shade,palette.Shade);
+            else if (cell.Index==over) Style.Fill(g,r,D(6),palette.Hover);
             if (cell.Index==-1)
             {
                 if (options.Composing)
                 {
-                    using var rule=new Pen(Tone(0xDCE4E9,0x374551));
+                    using var rule=new Pen(palette.Edge);
                     g.DrawLine(rule,D(11),r.Top-D(2),Width-D(11),r.Top-D(2));
                 }
                 var key=new Rectangle(r.X+D(6),r.Y+(r.Height-D(19))/2,D(30),D(19));
-                Style.Fill(g,key,D(4),Tone(0xF0F4F6,0x273541),Tone(0xCFDADF,0x455563));
-                TextRenderer.DrawText(g,"Tab",smallFont,key,Subtle,Center);
-                TextRenderer.DrawText(g,cell.Text,textFont,new Rectangle(r.X+D(43),r.Y,r.Width-D(46),r.Height),Accent,Style.Format);
+                Style.Fill(g,key,D(4),palette.Surface,palette.Edge);
+                TextRenderer.DrawText(g,"Tab",smallFont,key,palette.Subtle,Center);
+                TextRenderer.DrawText(g,cell.Text,textFont,new Rectangle(r.X+D(43),r.Y,r.Width-D(46),r.Height),palette.Accent,Style.Format);
                 continue;
             }
             TextRenderer.DrawText(g,(cell.Index+1).ToString(),smallFont,new Rectangle(r.X,r.Y,Prefix,r.Height),
-                selected ? Tone(0xDAF9F2,0x145052) : Subtle,Center);
+                selected ? palette.SelectedInk : palette.Subtle,Center);
             TextRenderer.DrawText(g,cell.Text,textFont,
                 new Rectangle(r.X+Prefix,r.Y,r.Width-Prefix-D(2),r.Height),
-                selected ? Tone(0xFFFFFF,0x082F33) : Ink,Style.Format);
+                selected ? palette.SelectedInk : palette.Ink,Style.Format);
         }
     }
 

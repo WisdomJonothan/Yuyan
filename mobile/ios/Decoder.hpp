@@ -30,18 +30,22 @@ class Decoder {
     std::unordered_map<View,View> predictions, follow, symbols;
     std::unordered_map<Text,Text> recent;
     std::unordered_map<Text,std::vector<Candidate>> cache;
-    static constexpr size_t width=4;
     using Column=std::vector<Candidate>;
     std::vector<Column> chart;
-    Text pathCode,pathFilter;
-    static void retain(Column &beam,const Candidate &path) {
+    Text pathCode,pathFilter,pathContext;
+    static double combine(double a,double b) {
+        return std::max(a,b)+std::log1p(std::exp(-std::abs(a-b)));
+    }
+    static void retain(Column &beam,Candidate path,size_t width) {
         auto found=std::find_if(beam.begin(),beam.end(),[&](const Candidate &w){ return w.text==path.text; });
         if(found!=beam.end()) {
-            if(found->score>=path.score)return;
+            if(!found->shortCode && !path.shortCode && found->spelling==path.spelling)
+                path.score=combine(found->score,path.score);
+            else if(found->score>=path.score)return;
             beam.erase(found);
         }
         auto pos=std::upper_bound(beam.begin(),beam.end(),path,better);
-        beam.insert(pos,path);
+        beam.insert(pos,std::move(path));
         if(beam.size()>width)beam.pop_back();
     }
 
@@ -106,7 +110,15 @@ class Decoder {
         auto pos=off+1+key.size();
         size_t n=read(data,pos,1);
         list.reserve(n);
-        for(size_t k=0;k<n;k++) list.push_back(unpack(uint32_t(read(data,pos+1+4*k,4)),key.size()));
+        for(size_t k=0;k<n;k++){
+            auto w=unpack(uint32_t(read(data,pos+1+4*k,4)),key.size());
+            // Multiple lexical sources can repeat an identical entry. The
+            // bucket is sorted, so only its highest-weight copy contributes.
+            if(std::any_of(list.begin(),list.end(),[&](const Candidate &a){
+                return a.shortCode==w.shortCode && a.text==w.text && a.spelling==w.spelling;
+            }))continue;
+            list.push_back(std::move(w));
+        }
         return list;
     }
 
@@ -148,17 +160,42 @@ class Decoder {
                 auto token=field(item,'=');
                 size_t len=std::min(word.size(),token.size());
                 if(len && word.substr(0,len)==token.substr(0,len)) {
-                    return std::log1p(number(item)/12.)*(n==1?.26:1.03)*(token.size()==word.size()?1.:.7);
+                    return std::log1p(number(item)/12.)*(n==1?.75:1.50)*(token.size()==word.size()?1.:.7);
                 }
             }
         }
         return 0;
     }
-    static bool accepts(const Candidate &w,View filter) {
-        return filter.empty() || fieldOf(w.spelling)==filter;
-    }
-    static View fieldOf(View s) { return field(s,'\''); }
+    // The chosen syllables constrain a prefix of the preedit, not the word
+    // boundaries. A word can cover several locks, or only part of the prefix.
+    struct Locks {
+        std::array<View,49> suffix{};
+        Text letters;
+        explicit Locks(View filter) {
+            while(!filter.empty()) {
+                auto rest=filter;
+                auto syllable=field(filter,'\'');
+                if(syllable.empty() || letters.size()+syllable.size()>48) {
+                    letters.clear();return;
+                }
+                suffix[letters.size()]=rest;
+                letters+=syllable;
+            }
+        }
+        bool accepts(const Candidate &word,size_t start) const {
+            if(start>=letters.size())return true;
+            if(word.shortCode || suffix[start].empty())return false;
+            View a=suffix[start],b=word.spelling;
+            while(!a.empty() && !b.empty()) {
+                if(field(a,'\'')!=field(b,'\''))return false;
+            }
+            return true;
+        }
+    };
     static bool better(const Candidate &a,const Candidate &b) { return a.score>b.score; }
+    static bool endsInParticle(View word) {
+        return word.size()>=6 && View("吗吧呢啦呀嘛啊哦呗哇").find(tail(word,1))!=View::npos;
+    }
     static double clockBonus(View word,int hour) {
         if(hour<0) return 0;
         if(word=="晚安" || word=="晚上好") return (hour>=18 || hour<4)?4:0;
@@ -187,15 +224,20 @@ public:
         if(recent.size()>=128)recent.clear();
         recent[Text(code)]=value;
     }
-    void clearPath() { chart.clear(); pathCode.clear(); pathFilter.clear(); }
-    void forget() { recent.clear();clearPath(); }
+    void clearPath() { chart.clear(); pathCode.clear(); pathFilter.clear(); pathContext.clear(); }
+    void forget() { recent.clear();releaseCache(); }
     void releaseCache() { cache.clear();clearPath(); }
     std::vector<Text> tones(View code) {
         std::vector<std::pair<double,Text>> ranked;
+        if(code.empty())return {};
+        const bool nine=code.front()>='2' && code.front()<='9';
         for(auto &py:sounds) {
-            if(!prefix(code,digits(py)))continue;
+            if(!prefix(code,nine?digits(py):py))continue;
             auto &items=exact(py);
-            if(!items.empty()) ranked.emplace_back(items[0].score+.45*py.size(),py);
+            for(const auto &w:items)if(!w.shortCode && w.spelling==py) {
+                ranked.emplace_back(w.score+.45*py.size(),py);
+                break;
+            }
         }
         std::sort(ranked.rbegin(),ranked.rend());
         std::vector<Text> result;
@@ -229,49 +271,79 @@ public:
         if(!len || len>48) return {};
         if(cache.size()>512)cache.clear();
         const bool nine=code.front()>='2' && code.front()<='9';
-        if(!prefix(code,nine?digits(filter):Text(filter)))filter={};
-        // Retain several segmentations. Appending a key only fills the new
-        // column. Never reuse a history-conditioned chart in another field.
-        if(!context.empty() || !prefix(code,pathCode) || filter!=pathFilter || !personal)clearPath();
+        const size_t width=nine?8:6;
+        Locks locks(filter);
+        if(!prefix(code,nine?digits(locks.letters):locks.letters) || locks.letters.empty()){
+            filter={};locks.letters.clear();
+        }
+        // A numeric bucket is capped at 64 entries. Once all keys in a span
+        // are explicit, use the letter bucket to recover less common readings.
+        auto span=[&](size_t start,size_t end)->const Column &{
+            View source=end<=locks.letters.size()?View(locks.letters):code;
+            return exact(source.substr(start,end-start));
+        };
+        // A single preedit can reuse earlier columns while its exact context
+        // and syllable locks stay unchanged. The UI clears this on field exit.
+        context=tail(context,4);
+        if(context!=pathContext || filter!=pathFilter || !personal)clearPath();
         if(chart.empty())chart.emplace_back(1);
-        while(chart.size()>len)chart.pop_back();
-        pathCode=code; pathFilter=filter;
+        size_t shared=0;
+        while(shared+1<len && shared<pathCode.size() && code[shared]==pathCode[shared])++shared;
+        while(chart.size()>shared+1)chart.pop_back();
+        pathCode=code; pathFilter=filter; pathContext=context;
         std::vector<Candidate> full,partial;
-        for(size_t end=1;end<len && partial.size()<120;++end)
-            for(auto &w:exact(code.substr(0,end)))if(!w.shortCode && accepts(w,filter))partial.push_back(w);
+        for(size_t end=1;end<len;++end) {
+            size_t count=0;
+            for(auto &w:span(0,end))if(!w.shortCode && locks.accepts(w,0)){
+                partial.push_back(w);
+                if(++count==16)break;
+            }
+        }
         for(size_t end=chart.size();end<=len;++end) {
             chart.emplace_back();
             auto &column=chart.back();
             column.reserve(width+1);
             for(size_t start=end>38?end-38:0;start<end;++start) {
                 if(chart[start].empty())continue;
-                const auto &items=exact(code.substr(start,end-start));
+                const auto &items=span(start,end);
                 int seen=0;
                 for(const auto &word:items) {
-                    if(!start && !accepts(word,filter))continue;
+                    if(!locks.accepts(word,start))continue;
                     if(start && word.shortCode)continue;
-                    if(start && ++seen>5)break;
+                    if(start && ++seen>6)break;
                     for(const auto &left:chart[start]){
                         double score=left.score+word.score;
+                        // Avoid over-segmenting ambiguous keys into many
+                        // short syllables. The word pool contains BMP Han only.
+                        if(!word.shortCode)score-=.8*(word.text.size()/3);
+                        if(!word.shortCode && word.text.size()>=9)score+=1.9;
                         if(!start)score+=join(context,word.text)+transition(context,word.text);
                         else score+=transition(left.text,word.text)-(left.shortCode?4:0);
-                        bool improve=column.size()<width || score>column.back().score;
-                        if(end!=len && !improve)continue;
                         Candidate path{left.text+word.text,start?left.spelling+"'"+word.spelling:word.spelling,
                                        end,score,left.shortCode||word.shortCode};
-                        if(improve)retain(column,path);
-                        if(end==len){
-                            if(!start && !word.shortCode){
-                                if(word.text.size()>=9)path.score+=1.9;
-                                if(nine)path.score+=clockBonus(word.text,hour);
-                            }
-                            full.push_back(std::move(path));
-                        }
+                        if(end!=len){retain(column,std::move(path),width);continue;}
+                        retain(column,path,width);
+                        // These are preferences for the current endpoint
+                        // only. They must not leak into a longer preedit.
+                        if(!path.shortCode && endsInParticle(path.text))path.score+=2.;
+                        if(!start && !word.shortCode && nine)path.score+=clockBonus(word.text,hour);
+                        full.push_back(std::move(path));
                     }
                 }
             }
         }
-        if(!context.empty() || !personal)clearPath();
+        if(!personal)clearPath();
+        // Merge terminal segmentations independently from the chart so
+        // endpoint-only bonuses do not affect the next keystroke.
+        std::unordered_map<Text,double> totals;
+        totals.reserve(full.size());
+        for(auto &w:full)if(!w.shortCode){
+            auto entry=totals.emplace(w.text+w.spelling,w.score);
+            if(!entry.second){
+                w.score=combine(entry.first->second,w.score);
+                entry.first->second=w.score;
+            }
+        }
         if(len<=5 && filter.empty() && (full.empty() || len==1 || (!nine && full.front().shortCode))) {
             for(auto &py:sounds) {
                 if(!prefix(nine?digits(py):py,code))continue;
@@ -283,7 +355,7 @@ public:
                 }
             }
         }
-        if(len>=3 && full.size()<6) {
+        if(len>=3 && full.size()<6 && len>locks.letters.size()) {
             size_t at=lower(code);
             for(size_t i=at;i<std::min(size,at+48);++i) {
                 auto key=keyAt(offset(i));
@@ -291,7 +363,7 @@ public:
                 if(key.size()==len || key.size()>len+3)continue;
                 unsigned n=0;
                 for(auto &w:exact(key)) {
-                    if(w.shortCode || !accepts(w,filter)) continue;
+                    if(w.shortCode || !locks.accepts(w,0)) continue;
                     full.push_back({w.text,w.spelling,len,w.score-2.9-(key.size()-len)*.5,true});
                     if(++n==2)break;
                 }
@@ -308,7 +380,7 @@ public:
         std::vector<Candidate> result;
         for(auto &w:full)if(result.size()<32 && unique.insert(w.text).second)result.push_back(w);
         auto ext=symbols.find(code);
-        if(ext!=symbols.end()) {
+        if(ext!=symbols.end() && filter.empty()) {
             size_t i=std::min(size_t(2),result.size());
             auto items=ext->second;
             while(!items.empty()){
@@ -318,6 +390,54 @@ public:
         }
         for(auto &w:partial)if(result.size()<48 && unique.insert(w.text).second)result.push_back(w);
         return result;
+    }
+};
+
+// ASCII preedit only. Neither a cursor move nor a syllable choice writes to
+// the host. Editing a suffix keeps all complete syllables to its left.
+struct Composition {
+    Text code,locked;
+    size_t cursor=0;
+    size_t pinned() const {
+        return locked.size()-std::count(locked.begin(),locked.end(),'\'');
+    }
+    View remaining() const { return View(code).substr(pinned()); }
+    void clear() { code.clear();locked.clear();cursor=0; }
+    void undo() {
+        auto pos=locked.rfind('\'');
+        if(pos==Text::npos)locked.clear();else locked.resize(pos);
+    }
+    bool pin(View syllable) {
+        if(syllable.empty() || syllable.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=View::npos)return false;
+        auto rest=remaining();
+        if(rest.empty())return false;
+        Text keys=rest.front()<='9'?Decoder::digits(syllable):Text(syllable);
+        if(rest.substr(0,keys.size())!=keys)return false;
+        if(!locked.empty())locked+='\'';
+        locked+=syllable;
+        return true;
+    }
+    void move(int delta) { cursor=size_t(std::clamp(int(cursor)+delta,0,int(code.size()))); }
+    bool insert(char key) {
+        if(code.size()>=48 || !((key>='a' && key<='z') || (key>='2' && key<='9')))return false;
+        if(!code.empty() && (code.front()<='9')!=(key<='9'))return false;
+        while(pinned()>cursor)undo();
+        code.insert(cursor,1,key);++cursor;
+        return true;
+    }
+    void erase() {
+        if(!cursor)return;
+        --cursor;code.erase(cursor,1);
+        while(pinned()>cursor)undo();
+    }
+    void consume(size_t n) {
+        code.erase(0,n);
+        cursor=cursor>n?cursor-n:0;
+        while(n && !locked.empty()) {
+            auto cut=locked.find('\'');
+            if(cut==Text::npos || cut>n){locked.clear();break;}
+            n-=cut;locked.erase(0,cut+1);
+        }
     }
 };
 } // namespace yuyan

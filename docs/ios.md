@@ -4,7 +4,7 @@
 
 ## 打开工程
 
-- 下载 [iOS 源码包](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.0/Yuyan-0.1.0-iOS-Source.zip) 后解压，在 Mac 的 Xcode 中打开 `Yuyan-iOS/Yuyan.xcodeproj`。词库已随包提供，无需安装 Ollama、CocoaPods 或 Python。
+- 下载 [0.1.3 源码与词库](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.3/Yuyan-0.1.3-iOS-Source.zip)。解压后，在 Mac 的 Xcode 中打开 `Yuyan-iOS/Yuyan.xcodeproj`。词库已随包提供，无需安装 Ollama、CocoaPods 或 Python。
 - 从 [Git 仓库](https://github.com/WisdomJonothan/Yuyan) 构建时，在仓库根目录用 Python 3.10 以上执行 `python3 scripts/ios.py`，再打开 `mobile/ios/Yuyan.xcodeproj`。首次生成会获取校验过的词典。修改数据后可加 `--rebuild` 重新编译词库，加 `--zip` 制作源码包。
 
 ## 编译、签名和试打
@@ -12,8 +12,10 @@
 1. 选择 Yuyan 方案及一台 iPhone 模拟器。真机开发时，在项目 Build Settings 中把 `YUYAN_IDENTIFIER` 改为自己的唯一标识，在两个目标的 Signing & Capabilities 选择同一开发团队。键盘的标识会自动附加 `.keyboard`。
 2. 按 Run 安装应用。进入「设置 → 通用 → 键盘 → 键盘 → 添加新键盘」，选择语燕拼音。
 3. 回到引导页点试打框，长按地球键选择语燕。模拟器需显示软件键盘。26 键输入 `nihao`，九键输入 `64426`，空格选「你好」。
-4. 点击上方的九键或 26 键切换布局。九键可点拼音限定首音节。按 ⌄ 展开候选，长按删除可连续退格。左右滑动空格移光标。点击「中」切换英文，双击上档键锁定大写。
+4. 点击上方的九键或 26 键切换布局。按 ⌄ 展开候选，长按删除可连续退格。点击「中」切换英文，双击上档键锁定大写。
 5. 在键盘设置里切换隐私模式、联想和高度。词库读入失败时仍可输入英文和数字。系统会在安全输入框或禁用第三方键盘的应用中切回系统键盘。[Apple 键盘扩展说明](https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/CustomKeyboard.html)
+
+0.1.3 可在键盘「设置」里选择跟随系统、浅色、深色、青瓷、暮紫、云岫或星湾。皮肤只存到键盘扩展。九键输入 64426 后依次点 ni 和 hao，可继续打 62。点 ↶ 撤销最后一个音节，点输入串回到末尾。26 键也能分词。输入过程中滑动空格或点拼音条里的左右箭头可以移动拼音光标。长按删除键删到待选拼音开头会停下。没有待选拼音时滑动空格移动正文光标。安卓的局部纠音和 TSV 短语交换暂未移植到 iOS。
 
 从工程所在目录运行模拟器编译检查用以下命令。
 

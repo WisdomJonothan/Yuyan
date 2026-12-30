@@ -1,15 +1,21 @@
 """Verify the release file set against current resources. No signing credentials."""
+import argparse
 from pathlib import Path
 import hashlib
 import zipfile
 
 root=Path(__file__).resolve().parents[1]
 artifacts=root/"artifacts"
-files=[artifacts/("Yuyan-0.1.2-"+n) for n in ("Windows-x64-Setup.exe","Windows-x64-Portable.zip")]
-files.extend(artifacts/("Yuyan-0.1.0-"+n) for n in ("Android.apk","iOS-Source.zip"))
-setup,win,apk,ios=files
-with zipfile.ZipFile(win) as w, zipfile.ZipFile(apk) as a, zipfile.ZipFile(ios) as i:
-    for archive in (w,a,i):
+cli=argparse.ArgumentParser()
+cli.add_argument("--preview",action="store_true",help="Verify local trial packages separately from the release")
+preview=cli.parse_args().preview
+files=[artifacts/("Yuyan-0.1.3-"+n) for n in ("Windows-x64-Setup.exe","Windows-x64-Portable.zip")]
+files.append(artifacts/("Yuyan-Android-Preview.apk" if preview else "Yuyan-0.1.3-Android.apk"))
+files.append(artifacts/"Yuyan-0.1.3-iOS-Source.zip")
+setup,portable,apk,ios=files
+payload=root/"out/payload.zip"
+with zipfile.ZipFile(payload) as w, zipfile.ZipFile(apk) as a, zipfile.ZipFile(ios) as i, zipfile.ZipFile(portable) as z:
+    for archive in (w,a,i,z):
         if archive.testzip() or len(set(archive.namelist()))!=len(archive.namelist()):
             raise ValueError("Corrupt or duplicate ZIP entries")
         for path in archive.namelist():
@@ -20,8 +26,17 @@ with zipfile.ZipFile(win) as w, zipfile.ZipFile(apk) as a, zipfile.ZipFile(ios) 
             raise ValueError("Stale release file "+name)
     for name in ("Yuyan.exe","Yuyan.dll","Yuyan32.dll","Profile.exe","rime.dll","data/build/yuyan.table.bin","data/joins.bin"):
         verify(w,name,"out/"+name)
-    if win.read_bytes() not in setup.read_bytes():
-        raise ValueError("Setup must contain the same payload as Portable")
+    if payload.read_bytes() not in setup.read_bytes():
+        raise ValueError("Setup does not contain the current system IME")
+    expected=set(w.namelist())-{"Yuyan.dll","Yuyan32.dll","Profile.exe"}
+    if set(z.namelist())!=expected:
+        raise ValueError("Unexpected portable package contents")
+    verify(z,"Yuyan.exe","out/preview/Yuyan.exe")
+    verify(z,"QuickStart.txt","docs/preview.md")
+    if z.read("Yuyan.exe")==w.read("Yuyan.exe"):
+        raise ValueError("Portable app must be compiled in practice-only mode")
+    for name in expected-{"Yuyan.exe","QuickStart.txt"}:
+        if z.read(name)!=w.read(name):raise ValueError("Stale portable dependency "+name)
     for name,path in [("LICENSE.txt","LICENSE"),("NOTICE.txt","NOTICE.md")]:
         verify(w,name,path)
     for name,path in [("pinyin.yym","out/mobile/pinyin.yym"),("follow.tsv","out/mobile/follow.tsv"),
@@ -36,8 +51,16 @@ with zipfile.ZipFile(win) as w, zipfile.ZipFile(apk) as a, zipfile.ZipFile(ios) 
     for name in ("Keyboard.mm","App.m","Decoder.hpp","Yuyan.xcodeproj/project.pbxproj"):
         verify(i,"Yuyan-iOS/"+name,"mobile/ios/"+name)
     verify(w,"QuickStart.txt","docs/quickstart.md")
+    verify(i,"Yuyan-iOS/README.md","docs/ios.md")
+    if preview:
+        trial=artifacts/"Yuyan-Windows-x64-Preview.zip"
+        if trial.read_bytes()!=portable.read_bytes():raise ValueError("Stale preview archive")
+        files.append(trial)
     print("Verified archives, desktop installer payload, shared data and notices.")
 lines=[hashlib.sha256(p.read_bytes()).hexdigest()+"  "+p.name for p in files]
-(artifacts/"SHA256SUMS.txt").write_text("\n".join(lines)+"\n",encoding="ascii",newline="\n")
-(artifacts/"SHA256SUMS-Windows.txt").write_text("\n".join(lines[:2])+"\n",encoding="ascii",newline="\n")
+if preview:
+    (artifacts/"SHA256SUMS-Preview.txt").write_text("\n".join(lines)+"\n",encoding="ascii",newline="\n")
+else:
+    (artifacts/"SHA256SUMS.txt").write_text("\n".join(lines)+"\n",encoding="ascii",newline="\n")
+    (artifacts/"SHA256SUMS-Windows.txt").write_text("\n".join(lines[:2])+"\n",encoding="ascii",newline="\n")
 print("\n".join(lines))

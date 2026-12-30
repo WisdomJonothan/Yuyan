@@ -28,7 +28,8 @@ internal sealed class Engine
     internal int Page { get; private set; }
     internal int Highlight { get; private set; }
     internal List<Choice> Choices { get; private set; } = new();
-    internal string Hint { get; private set; } = "";
+    private string firstHint = "";
+    internal string Hint { get => Page == 0 ? firstHint : ""; private set => firstHint = value; }
     internal string Source { get; private set; } = "";
     internal bool HasMore { get; private set; }
     internal bool Composing => Raw.Length != 0;
@@ -106,16 +107,15 @@ internal sealed class Engine
         };
     }
 
-    private void Build(int page = 0)
+    private void Build()
     {
         Hint = Source = "";
-        Highlight = 0;
+        Page = Highlight = 0;
         Preedit = rime.Preedit();
         if (Preedit.Length == 0) Preedit = Raw;
         string[] parts = Preedit.Split(new[] { ' ', '\'' }, StringSplitOptions.RemoveEmptyEntries);
         syllables = parts.Length;
-        int limit = Math.Max(CanSuggest || settings.Sentence && syllables>=3 ? 24 : 8,
-                             (page + 1) * PageSize + 1);
+        int limit = CanSuggest || settings.Sentence && syllables>=3 ? 24 : 8;
         bool components = !settings.Double && Raw.StartsWith("u",StringComparison.Ordinal);
         isTool = components || Calculator;
         if (isTool)
@@ -147,7 +147,10 @@ internal sealed class Engine
                 else if (!Private && settings.Remember && memory.TryGetValue(Raw, out var picked))
                 {
                     index = Choices.FindIndex(x => x.Text == picked);
-                    if (index >= 0) Source = "常用";
+                    // A complete selection from a later page may be outside
+                    // the initial lookup. Keep the per-keystroke budget fixed.
+                    if (index < 0) { Choices.Insert(0,new Choice(picked,-1)); index=0; }
+                    Source = "常用";
                 }
                 if (Source == "" && settings.ContextRank && CanSuggest)
                 {
@@ -161,6 +164,11 @@ internal sealed class Engine
                     Choices.RemoveAt(index);
                     Choices.Insert(0, best);
                 }
+                if (Source=="" && settings.Sentence && !Private && settings.Scheme==0 &&
+                    Cursor==Raw.Length && Choices.Count>0 && parts.Length>=4 && parts.Length<=16 &&
+                    Choices[0].Text.Length==parts.Length && Choices[0].Text.All(Prediction.Han) &&
+                    parts.All(s=>(s.Length>=2 || s is "a" or "e" or "o") && "aeiouvngr".Contains(s[s.Length-1])))
+                    SentenceEnd(parts);
             }
             var extras = new List<string>();
             if (settings.English && Raw.Length>=2) extras.AddRange(lexicon.English(Raw).Take(2));
@@ -170,7 +178,56 @@ internal sealed class Engine
                 if (!Choices.Any(c=>c.Text==extra))
                     Choices.Insert(Math.Min(insert++,Choices.Count),new Choice(extra,-1));
         }
-        Page = Math.Min(page, Math.Max(0, (Choices.Count - 1) / PageSize));
+        HasMore = Choices.Count > PageSize;
+    }
+
+    // The native decoder often returns one complete sentence followed by
+    // partial selections. Re-decode only the last two syllables in a separate
+    // session. No lookups accumulate across words, edits or private sessions.
+    private void SentenceEnd(string[] parts)
+    {
+        int n=parts.Length;
+        string original=Choices[0].Text;
+        if ((Choices.Count>1 && Choices[1].Text.Length==n) ||
+            lexicon.Known(original.Substring(n-4)) || lexicon.Known(original.Substring(n-3))) return;
+        var endings=rime.Suffix(parts[n-2]+"'"+parts[n-1],8);
+        string better=lexicon.PreferEnding(original,parts,endings);
+        int added=0;
+        void Offer(string word,bool promote)
+        {
+            if (word.Length!=n || !word.All(Prediction.Han))return;
+            int existing=Choices.FindIndex(c=>c.Text==word);
+            if (existing==0 || (existing>0 && !promote))return;
+            if (existing>0) Choices.RemoveAt(existing);
+            Choices.Insert(promote ? 0 : Math.Min(3+added,Choices.Count),new Choice(word,Choice.Sentence));
+            if(promote)Source="整句";
+            added++;
+        }
+        if (better.Length!=0) Offer(better,true);
+        // Keep the top partial selections reachable; fill at most two slots.
+        if ("的了吧吗呢啦呀啊着过".Contains(original[n-1]) ||
+            Choices.Take(PageSize).Count(c=>c.Text.Length==n)>=3)return;
+        foreach (var c in endings)
+        {
+            if (added>=2)break;
+            if (c.Text.Length==2 && lexicon.Known(c.Text))
+                Offer(original.Substring(0,n-2)+c.Text,false);
+        }
+    }
+
+    // Paging must not rerank a previously displayed candidate. A prediction
+    // arriving after the last key can only appear as a first-page Tab hint.
+    private void MovePage(int page)
+    {
+        if (!isTool && page>Page && Choices.Count <= (page+1)*PageSize)
+        {
+            var seen = new HashSet<int>(Choices.Select(c=>c.Index));
+            var local = new HashSet<string>(Choices.Where(c=>c.Index<0).Select(c=>c.Text));
+            foreach (var c in rime.List((page+2)*PageSize+1))
+                if (!seen.Contains(c.Index) && !local.Contains(c.Text)) Choices.Add(c);
+        }
+        Page = page;
+        Highlight = 0;
         HasMore = Choices.Count > (Page + 1) * PageSize;
     }
 
@@ -197,7 +254,7 @@ internal sealed class Engine
         prediction = p;
         if (!Composing && settings.Completion && p.Tail.Length > 0 && p.Score(p.Tail) >= .12 &&
             p.Milliseconds < 3500) Hint = p.Tail;
-        else if (Composing && settings.ContextRank && !Partial && Page == 0 && Source.Length == 0)
+        else if (Composing && settings.ContextRank && !Partial && Source.Length == 0)
         {
             int index = p.Winner(Choices, syllables);
             if (index > 0) Hint = Choices[index].Text;
@@ -294,7 +351,7 @@ internal sealed class Engine
             if (Choices.Count > 0) value = rime.Select(Choices[0].Index);
             if (value.Length == 0) return Taken;
         }
-        if (!Private && settings.Remember && !Partial && item.Index >= 0 &&
+        if (!Private && settings.Remember && !Partial && (item.Index>=0 || item.Index==Choice.Sentence) &&
             i > 0 && Raw.Length >= 2 && Raw.Length <= 24 && value.Length <= 8)
         {
             if (memory.Count >= 128) memory.Clear();
@@ -314,7 +371,7 @@ internal sealed class Engine
             settings.Pins.Remove(PinCode);
         else
         {
-            if(c.Index<0 || c.Text.Length!=syllables || !c.Text.All(Prediction.Han) ||
+            if((c.Index==-1 && !(i==0 && Source=="常用")) || c.Text.Length!=syllables || !c.Text.All(Prediction.Han) ||
                 (prior==null && settings.Pins.Count>=500))return false;
             settings.Pins[PinCode]=c.Text;
         }
@@ -443,17 +500,17 @@ internal sealed class Engine
                 case Keys.Home: Cursor = 0; return Taken;
                 case Keys.End: Cursor = Raw.Length; return Taken;
                 case Keys.PageDown: case Keys.Oemplus:
-                    if (HasMore) Build(Page + 1);
+                    if (HasMore) MovePage(Page + 1);
                     return Taken;
                 case Keys.PageUp: case Keys.OemMinus:
-                    if (Page > 0) Build(Page - 1);
+                    if (Page > 0) MovePage(Page - 1);
                     return Taken;
                 case Keys.Up:
                     if (Highlight > 0) Highlight--;
-                    else if (Page > 0) { Build(Page - 1); Highlight = PageSize - 1; }
+                    else if (Page > 0) { MovePage(Page - 1); Highlight = PageSize - 1; }
                     return Taken;
                 case Keys.Down:
-                    if (Highlight == PageSize - 1 && HasMore) Build(Page + 1);
+                    if (Highlight == PageSize - 1 && HasMore) MovePage(Page + 1);
                     else if (current + 1 < Choices.Count) Highlight++;
                     return Taken;
             }

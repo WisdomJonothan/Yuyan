@@ -56,6 +56,40 @@ internal sealed class Lexicon
         return index<0 ? 0 : frequency[index];
     }
 
+    internal bool Known(string value) => Count(value)>0;
+
+    private static readonly string[] Durations={"秒钟","分钟","小时","星期","个月","季度","世纪"};
+    private static readonly string[] Later={"以后","稍后","回头","明天","后天","下次","一会","待会","过会","改天"};
+
+    // Conservative local boundary changes. Preserve longer dictionary
+    // entries and always retain the complete native sentence as a fallback.
+    internal string PreferEnding(string original,string[] parts,List<Choice> local)
+    {
+        int n=original.Length;
+        string pair=original.Substring(n-2),head=original.Substring(0,n-2);
+        int previous=Count(pair);
+        // A free sentence-final particle is a separate syllable. Do not
+        // split classifier phrases, reduplications or bound lexical endings.
+        if (parts[n-1]=="ba" && pair[1]=='把' && (previous==0 || "去来你我他她".Contains(pair[0])))
+            return original.Substring(0,n-1)+"吧";
+        if (parts[n-1]=="ma" && pair[1]=='妈' && "他她你我".Contains(pair[0]))
+            return original.Substring(0,n-1)+"吗";
+        if (local.Count==0)return "";
+        // A duration followed by a time marker or a deferred action.
+        if (parts[n-2]=="hou" && pair[0]!='后' && Durations.Any(d=>head.EndsWith(d,StringComparison.Ordinal)))
+        {
+            var after=local.FirstOrDefault(c=>c.Text.Length==2 && c.Text[0]=='后' && Known(c.Text));
+            if (after!=null)return head+after.Text;
+        }
+        var top=local[0].Text;
+        if (parts[n-2]=="zai" && pair[0]=='在' && top.Length==2 && top[0]=='再' && top[1]==pair[1] &&
+            Later.Any(d=>head.EndsWith(d,StringComparison.Ordinal)))return head+top;
+        if (top.Length==2 && top!=pair && top[0]==pair[0] && previous==0 && Count(top)>=30000 &&
+            !"的了吧吗呢啦呀啊着过地得上下来去里外中前后我你他她它们".Contains(pair[1]))
+            return head+top;
+        return "";
+    }
+
     internal int Join(string prefix,IReadOnlyList<Choice> choices,int syllables)
     {
         if(prefix.Length<2 || syllables<1 || syllables>2 || choices.Count<2 ||

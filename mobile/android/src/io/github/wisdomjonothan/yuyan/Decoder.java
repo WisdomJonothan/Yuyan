@@ -26,6 +26,9 @@ public final class Decoder {
         final double score;
         public final int used;
         final boolean abbreviated;
+        // Populated only for paths used in the current chart. These are
+        // references to the packaged suggestions, never user-entered strings.
+        private String[][] hints;
         Word(String s,String p,double w,int n,boolean a) {
             text=s; spelling=p; score=w; used=n; abbreviated=a;
         }
@@ -65,6 +68,7 @@ public final class Decoder {
     }
     /** Load the optional sparse Qwen scores. Inference needs no network or GPU. */
     public void loadContext(InputStream file) throws IOException {
+        clearPath();
         try(BufferedReader reader=new BufferedReader(new InputStreamReader(file,StandardCharsets.UTF_8))){
             String row;
             while((row=reader.readLine())!=null){
@@ -73,21 +77,28 @@ public final class Decoder {
             }
         }
     }
-    private double transition(String previous,String text){
-        if(previous.isEmpty()||context.isEmpty())return 0;
-        for(int n=Math.min(previous.length(),4);n>0;n--){
-            String[] items=context.get(previous.substring(previous.length()-n));
+    private double transition(Word left,String previous,String text){
+        String prefix=left.text.isEmpty()?previous:left.text;
+        if(prefix.isEmpty()||context.isEmpty())return 0;
+        // All continuations of a path use the same four suffix lookups.
+        if(left.hints==null) {
+            left.hints=new String[Math.min(prefix.length(),4)][];
+            for(int n=1;n<=left.hints.length;n++)
+                left.hints[n-1]=context.get(prefix.substring(prefix.length()-n));
+        }
+        for(int n=left.hints.length;n>0;n--){
+            String[] items=left.hints[n-1];
             if(items==null)continue;
             for(String item:items){
+                if(item.isEmpty()||text.charAt(0)!=item.charAt(0))continue;
                 int end=item.indexOf('=');
-                if(end<=0 || text.charAt(0)!=item.charAt(0))continue;
+                if(end<=0)continue;
                 if(text.regionMatches(0,item,0,Math.min(text.length(),end))){
                     int weight=Integer.parseInt(item.substring(end+1));
                     double confidence=Math.log1p(weight/12.0);
-                    return confidence * (n==1?.26:1.03) * (end==text.length()?1.0:.7);
+                    return confidence * (n==1?.75:1.50) * (end==text.length()?1.0:.7);
                 }
             }
-            if(n==1)break;
         }
         return 0;
     }
@@ -131,7 +142,14 @@ public final class Decoder {
         int used=u(off); int at=off+1+used;
         int n=Math.min(limit,u(at++));
         ArrayList<Word> values=new ArrayList<>(n);
-        for(int i=0;i<n;i++)values.add(unpack(data.getInt(at+i*4),used));
+        entries: for(int i=0;i<n;i++) {
+            Word w=unpack(data.getInt(at+i*4),used);
+            // Multiple dictionaries can supply the same lexical edge.
+            // Entries are sorted by descending score. Count this split once.
+            for(Word prior:values)if(prior.abbreviated==w.abbreviated &&
+                    prior.text.equals(w.text) && prior.spelling.equals(w.spelling))continue entries;
+            values.add(w);
+        }
         return values;
     }
     private List<Word> exact(String key) {
@@ -182,22 +200,145 @@ public final class Decoder {
         return new ArrayList<>(words);
     }
     public List<String> tones(String input) {
-        // Show all valid leading syllables; picking one constrains only that
-        // syllable. The rest of the digits can still form a multi-word phrase.
+        // The keyboard passes the digits remaining after any locked syllables.
         ArrayList<String> result=new ArrayList<>();
         for(int n=Math.min(input.length(),6);n>0;n--) {
             List<String> values=syllables.get(input.substring(0,n));
             if(values!=null)result.addAll(values);
         }
         result.sort((a,b)->Double.compare(priority(b),priority(a)));
+        // Prefer a reading that can start an actual phrase. In isolation a
+        // single vowel often outranks the intended two- or three-letter sound.
+        for(Word w:exact(input)){
+            if(w.abbreviated)continue;
+            int split=w.spelling.indexOf('\'');
+            String first=split<0?w.spelling:w.spelling.substring(0,split);
+            if(result.remove(first))result.add(0,first);
+            break;
+        }
         return result;
     }
     private double priority(String key) {
         List<Word> result=exact(key);
         return result.isEmpty()?-100:result.get(0).score+key.length()*.45;
     }
-    private static boolean accepts(Word w,String syl) {
-        return syl.isEmpty()||w.spelling.equals(syl)||w.spelling.startsWith(syl+"'");
+    /** A different reading for one digit range of the current best sentence.
+     * start/end are half-open key offsets, index is the zero-based character
+     * position in that original sentence. The preview is never auto-committed. */
+    public static final class Correction {
+        public final int start,end,index;
+        public final String from,to,text;
+        private final String code,original;
+        private final double score;
+        private Correction(String code,int index,int start,String from,String to,String original,String text,double score) {
+            this.code=code;this.index=index;this.start=start;this.end=start+from.length();
+            this.from=from;this.to=to;this.original=original;this.text=text;this.score=score;
+        }
+        // A local edit is a preference for keeping the surrounding text.
+        // Still allow a new segmentation or an adjacent homophone to win.
+        private double disruption(String candidate) {
+            int changes=Math.abs(original.length()-candidate.length());
+            for(int i=0;i<Math.min(original.length(),candidate.length());i++)
+                if(i!=index && original.charAt(i)!=candidate.charAt(i))changes++;
+            return .75*Math.min(changes,3);
+        }
+    }
+    // Locate a whole syllable by key offsets, not by character count.
+    // An alternative sentence may segment the preceding digits differently.
+    private static boolean at(String spelling,int offset,String reading) {
+        int start=0;
+        while(offset>0){
+            int end=spelling.indexOf('\'',start);
+            if(end<0)return false;
+            offset-=end-start;
+            start=end+1;
+        }
+        int stop=start+reading.length();
+        return offset==0 && spelling.startsWith(reading,start)
+                && (stop==spelling.length()||spelling.charAt(stop)=='\'');
+    }
+    /** On-demand only. Include alternatives still competitive at an earlier
+     * column, even if later pruning discarded every sentence containing them. */
+    public List<Correction> corrections(String code,String syllable,String previous) {
+        if(code.length()<2 || code.length()>48 || !code.matches("[2-9]+"))return Collections.emptyList();
+        List<Word> words=lookup(code,syllable,previous);
+        if(words.isEmpty())return Collections.emptyList();
+        Word best=words.get(0);
+        if(best.abbreviated || best.used!=code.length() || !digits(best.spelling).equals(code))
+            return Collections.emptyList();
+        ArrayList<Correction> pool=new ArrayList<>();
+        int locked=digits(syllable).length(),start=0,index=0;
+        for(String from:best.spelling.split("'")){
+            int end=start+from.length();
+            List<String> alternatives=syllables.get(code.substring(start,end));
+            if(start>=locked && alternatives!=null)for(String to:alternatives){
+                if(to.equals(from))continue;
+                // Fall back to the isolated sound when a rare pronunciation
+                // is absent even from the prefix beam. Keep these behind ties.
+                double score=Math.min(0,priority(to)-priority(from))-3;
+                for(Word w:words) {
+                    if(w.used==code.length() && !w.abbreviated && at(w.spelling,start,to))
+                        score=Math.max(score,w.score-best.score);
+                }
+                List<Word> prefix=chart.get(end);
+                for(Word w:prefix){
+                    if(!w.abbreviated && at(w.spelling,start,to))
+                        score=Math.max(score,w.score-prefix.get(0).score-1);
+                }
+                pool.add(new Correction(code,index,start,from,to,best.text,"",score));
+            }
+            start=end;index++;
+        }
+        pool.sort((a,b)->Double.compare(b.score,a.score));
+        ArrayList<Correction> result=new ArrayList<>();
+        Set<String> unique=new HashSet<>();
+        unique.add(best.text);
+        // Bound the number of searches and avoid showing duplicate previews.
+        for(int i=0;i<Math.min(8,pool.size());i++){
+            Correction c=pool.get(i);
+            List<Word> preview=lookup(code,syllable,previous,c);
+            if(preview.isEmpty())continue;
+            Word top=preview.get(0);
+            if(unique.add(top.text))
+                result.add(new Correction(code,c.index,c.start,c.from,c.to,best.text,top.text,top.score));
+        }
+        result.sort((a,b)->Double.compare(b.score,a.score));
+        if(result.size()>6)result.subList(6,result.size()).clear();
+        return result;
+    }
+    /** Match explicit readings at any word boundary, including a phrase that
+     * straddles the last locked syllable. A locked prefix is queried by letters
+     * to recover rarer readings pruned from the 64-entry digit index. */
+    private static final class Readings {
+        static final Readings NONE=new Readings("",null);
+        final String letters;
+        final String[] remaining;
+        final Correction correction;
+        Readings(String locked,Correction edit) {
+            correction=edit;
+            letters=locked.replace("'","");
+            remaining=new String[letters.length()+1];
+            int offset=0;
+            for(int i=0;i<locked.length();i++) {
+                if(i==0||locked.charAt(i-1)=='\'')remaining[offset]=locked.substring(i);
+                if(locked.charAt(i)!='\'')offset++;
+            }
+            remaining[offset]="";
+        }
+        String key(String code,int start,int end){
+            if(correction!=null && start==correction.start && end==correction.end)return correction.to;
+            return end<=letters.length()?letters.substring(start,end):code.substring(start,end);
+        }
+        boolean accepts(int start,Word w) {
+            if(correction!=null && start<correction.end && start+w.used>correction.start) {
+                if(w.abbreviated || start>correction.start || !at(w.spelling,correction.start-start,correction.to))
+                    return false;
+            }
+            if(start>=letters.length())return true;
+            String s=remaining[start];
+            return s!=null && !w.abbreviated && (w.spelling.equals(s)
+                    || w.spelling.startsWith(s+"'") || s.startsWith(w.spelling+"'"));
+        }
     }
     private double greeting(String word){
         if(hour<0)return 0;
@@ -227,66 +368,122 @@ public final class Decoder {
         initials.put(key,hints);return hints;
     }
 
-    private static final int WIDTH=4;
-    private String pathCode="",pathSyllable="";
+    private static final int RIGHT_WORDS=6;
+    private static final String FINAL_PARTICLES="吗吧呢啦呀嘛啊哦呗哇";
+    private String pathCode="",pathSyllable="",pathPrevious="";
     private final List<List<Word>> chart=new ArrayList<>();
     public void clearPath(){
-        chart.clear();pathCode="";pathSyllable="";
+        chart.clear();pathCode="";pathSyllable="";pathPrevious="";
     }
-    private static void keep(List<Word> beam,Word value){
+    /** Different word boundaries can produce the same text and reading.
+     * Combine their relative weights in log space before pruning. Keep
+     * incompatible readings and abbreviated paths out of the sum. */
+    private static Word combine(Word prior,Word value) {
+        if(prior==null || prior.abbreviated || value.abbreviated ||
+                !prior.spelling.equals(value.spelling))return value;
+        double score=Math.max(prior.score,value.score)+Math.log1p(Math.exp(-Math.abs(prior.score-value.score)));
+        return new Word(value.text,value.spelling,score,value.used,false);
+    }
+    private static void keep(List<Word> beam,Word value,int width){
+        for(int i=0;i<beam.size();i++){
+            Word prior=beam.get(i);
+            if(!prior.text.equals(value.text))continue;
+            value=combine(prior,value);
+            if(prior.score>=value.score)return;
+            beam.remove(i);
+            break;
+        }
         int i=0;
-        while(i<beam.size()&&beam.get(i).score>=value.score){
-            if(beam.get(i).text.equals(value.text))return;
-            i++;
-        }
-        if(i>=WIDTH)return;
-        for(int j=i;j<beam.size();j++){
-            if(beam.get(j).text.equals(value.text)){beam.remove(j);break;}
-        }
+        while(i<beam.size()&&beam.get(i).score>=value.score)i++;
+        if(i>=width)return;
         beam.add(i,value);
-        if(beam.size()>WIDTH)beam.remove(WIDTH);
+        if(beam.size()>width)beam.remove(width);
     }
-    /** Bounded paths over literal pinyin or digits. Only the final column
-     * changes on append. Context-bearing requests never reuse a chart. */
+    /** Bounded paths over literal pinyin or digits. A syllable filter may be
+     * a single reading or an apostrophe-separated prefix such as ni'hao.
+     * Only reuse a common prefix under identical readings and prior text. */
     public List<Word> lookup(String code,String syllable,String previous) {
+        return lookup(code,syllable,previous,null);
+    }
+    public List<Word> lookup(String code,String syllable,String previous,Correction correction) {
         int len=code.length();
         if(len==0||len>48)return Collections.emptyList();
         boolean nine=Character.isDigit(code.charAt(0));
-        if(!syllable.isEmpty()&&!code.startsWith(nine?digits(syllable):syllable))syllable="";
-        if(!previous.isEmpty()||!code.startsWith(pathCode)||!pathSyllable.equals(syllable))clearPath();
+        if(!syllable.isEmpty()&&!code.startsWith(nine?digits(syllable):syllable.replace("'","")))syllable="";
+        if(previous.length()>4)previous=previous.substring(previous.length()-4);
+        if(correction!=null && correction.code.equals(code) && digits(syllable).length()<=correction.start){
+            // The unchanged prefix can be shared. The correction must never
+            // leak into the next ordinary lookup or the other previews.
+            List<List<Word>> local=new ArrayList<>(len+1);
+            if(pathPrevious.equals(previous)&&pathSyllable.equals(syllable)&&pathCode.equals(code))
+                local.addAll(chart.subList(0,correction.start+1));
+            else local.add(Collections.singletonList(new Word("","",0,0,false)));
+            return decode(code,syllable,previous,nine,new Readings(syllable,correction),local);
+        }
+        Readings readings=syllable.isEmpty()?Readings.NONE:new Readings(syllable,null);
+        if(!pathPrevious.equals(previous)||!pathSyllable.equals(syllable))clearPath();
         if(chart.isEmpty())chart.add(Collections.singletonList(new Word("","",0,0,false)));
-        while(chart.size()>len)chart.remove(chart.size()-1);
-        pathCode=code;pathSyllable=syllable;
+        int shared=0;
+        while(shared<len-1 && shared<pathCode.length() && pathCode.charAt(shared)==code.charAt(shared))shared++;
+        while(chart.size()>shared+1)chart.remove(chart.size()-1);
+        pathCode=code;pathSyllable=syllable;pathPrevious=previous;
+        return decode(code,syllable,previous,nine,readings,chart);
+    }
+    private List<Word> decode(String code,String syllable,String previous,boolean nine,
+                              Readings readings,List<List<Word>> chart) {
+        int len=code.length();
+        boolean correcting=readings.correction!=null;
+        int width=nine?8:6;
+        Map<String,Word> completed=new HashMap<>();
         ArrayList<Word> full=new ArrayList<>(),partial=new ArrayList<>();
-        for(int end=1;end<len&&partial.size()<120;end++)
-            for(Word word:exact(code.substring(0,end)))
-                if(!word.abbreviated&&accepts(word,syllable))partial.add(word);
+        // Give long prefixes a chance even when the first two digit keys
+        // already have more than a hundred possible single characters.
+        for(int end=1;!correcting&&end<len;end++){
+            int count=0;
+            for(Word word:exact(readings.key(code,0,end))){
+                if(word.abbreviated||!readings.accepts(0,word))continue;
+                partial.add(word);
+                if(++count==16)break;
+            }
+        }
         for(int end=chart.size();end<=len;end++) {
-            List<Word> column=new ArrayList<>(WIDTH+1);
+            List<Word> column=new ArrayList<>(width+1);
             chart.add(column);
             for(int start=Math.max(0,end-38);start<end;start++) {
                 List<Word> lefts=chart.get(start);
                 if(lefts.isEmpty())continue;
-                List<Word> matched=exact(code.substring(start,end));
+                List<Word> matched=exact(readings.key(code,start,end));
                 int seen=0;
                 for(Word word:matched) {
-                    if(start==0 && !accepts(word,syllable))continue;
+                    if(!readings.accepts(start,word))continue;
                     if(start!=0 && word.abbreviated)continue;
-                    if(start!=0 && ++seen>5)break;
+                    if(start!=0 && ++seen>RIGHT_WORDS)break;
                     for(Word left:lefts) {
+                        if(correcting && left.abbreviated && end>readings.correction.start)continue;
                         double score=left.score+word.score;
-                        if(start==0)score+=bonus(previous,word.text)+transition(previous,word.text);
-                        else score+=transition(left.text,word.text);
+                        // For equal keystrokes, discourage over-segmentation
+                        // into extra short syllables. Full spellings only.
+                        if(!word.abbreviated)score-=.8*word.text.length();
+                        // Keep the dictionary phrase bonus when more text is
+                        // appended, not just when the phrase is the whole input.
+                        if(!word.abbreviated && word.text.length()>=3)score+=1.9;
+                        if(start==0)score+=bonus(previous,word.text);
+                        score+=transition(left,previous,word.text);
                         if(start>0 && left.abbreviated)score-=4;
-                        boolean good=column.size()<WIDTH || score>column.get(WIDTH-1).score;
-                        if(end!=len && !good)continue;
                         String spelling=start==0?word.spelling:left.spelling+"'"+word.spelling;
                         Word w=new Word(left.text+word.text,spelling,score,end,word.abbreviated||left.abbreviated);
-                        if(good)keep(column,w);
+                        keep(column,w,width);
                         if(end==len){
-                            if(start==0 && !word.abbreviated) {
-                                double add=(word.text.length()>=3?1.9:0)+(nine?greeting(word.text):0);
+                            // A sentence-final particle can disambiguate ma/na
+                            // or ba/ca. Do not propagate it into future columns.
+                            if(!w.abbreviated) {
+                                double add=start==0&&nine?greeting(word.text):0;
+                                int last=w.text.length()-1;
+                                if(last>0 && FINAL_PARTICLES.indexOf(w.text.charAt(last))>=0)add+=2;
+                                if(correcting)add-=readings.correction.disruption(w.text);
                                 if(add!=0)w=new Word(w.text,spelling,score+add,end,false);
+                                w=combine(completed.get(w.text),w);
+                                completed.put(w.text,w);
                             }
                             full.add(w);
                         }
@@ -294,18 +491,17 @@ public final class Decoder {
                 }
             }
         }
-        if(!previous.isEmpty())clearPath();
-        if(len<=5 && syllable.isEmpty() && (full.isEmpty() || len==1 || (!nine && full.get(0).abbreviated)))
+        if(!correcting && len<=5 && syllable.isEmpty() && (full.isEmpty() || len==1 || (!nine && full.get(0).abbreviated)))
             full.addAll(initial(code));
         // Predict a phrase on an incomplete final syllable.
-        if(len>=3 && full.size()<6) {
+        if(!correcting && len>=3 && full.size()<6) {
             int at=lower(code);
             for(int i=at;i<Math.min(at+48,size);i++) {
                 int pos=offset(i),n=u(pos);
                 if(n<len || !utf(pos+1,len).equals(code))break;
                 if(n==len || n>len+3)continue;
                 for(Word w:read(pos,2)) {
-                    if(!w.abbreviated && accepts(w,syllable))
+                    if(!w.abbreviated && readings.accepts(0,w))
                         full.add(new Word(w.text,w.spelling,w.score-2.9-(n-len)*.5,len,true));
                 }
             }

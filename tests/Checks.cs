@@ -7,6 +7,7 @@ using System.Globalization;
 using System.Text;
 using System.Collections.Generic;
 using System.Threading;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 namespace Yuyan;
@@ -19,7 +20,7 @@ internal static class Checks
     }
 
     private static IEnumerable<string[]> Cases(string name) =>
-        File.ReadLines(Path.Combine(name=="tatoeba"?"out":"tests", name + ".tsv")).Where(s => !s.StartsWith("#") && s.Length != 0)
+        File.ReadLines(Path.Combine(name.StartsWith("tatoeba",StringComparison.Ordinal)?"out":"tests", name + ".tsv")).Where(s => !s.StartsWith("#") && s.Length != 0)
             .Select(s => s.Split('\t'));
 
     private static double Percentile(List<double> times, double fraction) =>
@@ -29,22 +30,37 @@ internal static class Checks
 
     private static void Popup(Engine engine, Options options)
     {
+        var json=new JavaScriptSerializer();
+        var legacy=json.Deserialize<Options>("{\"Dark\":true,\"Large\":true}");
+        Check(legacy.CandidateSkin=="dark" && legacy.CandidateSize==22,"legacy dark and large");
+        legacy=json.Deserialize<Options>("{\"Dark\":false,\"Large\":false}");
+        Check(legacy.CandidateSkin=="light" && legacy.CandidateSize==16,"legacy light and regular");
+        var invalid=new Options { CandidateSkin="unknown",CandidateSize=100 };
+        Check(invalid.CandidateSkin=="system" && invalid.CandidateSize==16,"appearance fallback");
         using var popup = new CandidateWindow();
         var desktop=new Rectangle(-1920,-200,1920,1080);
         var edge=new Rectangle(-8,848,1,22);
         int tests=0;
         foreach(float scale in new[]{1f,1.25f,1.5f,2f})
-        foreach(bool large in new[]{false,true})
+        foreach(var skin in Palette.Skins)
+        foreach(int size in new[]{16,19,22})
+        foreach(bool vertical in new[]{false,true})
         {
-            options.Large=large;
+            options.CandidateSkin=skin.Id; options.CandidateSize=size; options.Vertical=vertical;
+            var saved=json.Deserialize<Options>(json.Serialize(options));
+            Check(saved.CandidateSkin==skin.Id && saved.CandidateSize==size &&
+                saved.Vertical==vertical,"appearance save and restore");
             engine.Reset(); engine.SetCode("shurufa");
             var first=new Frame(engine,options,edge);
             var r=popup.LayoutPopup(first,desktop,scale);
             Check(r.Bottom<=edge.Top && desktop.Contains(r),"right/bottom placement");
-            Check(r.Height<=(large ? 75 : 61)*scale && r.Width<=(large ? 410 : 336)*scale,"popup budget");
-            int x=(int)(12*scale), y=(int)((large ? 46 : 38)*scale);
+            int step=(size-16)/3;
+            if (!vertical)
+                Check(r.Height<=(61+7*step)*scale && r.Width<=(336+37*step)*scale,"popup budget");
+            else Check(r.Width<=200*scale && r.Height>=185*scale,"vertical popup");
+            int x=(int)(12*scale), y=(int)((38+4*step)*scale);
             Check(popup.Hit(new Point(x,y))==0,"first candidate");
-            Check(popup.Hit(new Point(r.Width-x,y))==4,"last candidate");
+            Check(popup.Hit(new Point(r.Width-x,vertical ? r.Height-x : y))==4,"last candidate");
             Check(popup.Hit(new Point(r.Width-x,x))==-3,"next page");
             Check(popup.Hit(new Point(r.Width-(int)(49*scale),x))==-99,"disabled previous");
             engine.Handle(Keys.PageDown);
@@ -54,13 +70,14 @@ internal static class Checks
             var top=new Rectangle(-320,4,1,20);
             engine.SetCode("woxiangqubeijing");
             var wrapped=popup.LayoutPopup(new Frame(engine,options,top),narrow,scale);
-            Check(wrapped.Top>top.Bottom && narrow.Contains(wrapped) && wrapped.Height>r.Height,"wrap on narrow desktop");
+            Check(wrapped.Top>top.Bottom && narrow.Contains(wrapped) &&
+                (vertical ? wrapped.Height==r.Height : wrapped.Height>r.Height),"wrap on narrow desktop");
             var toast=popup.LayoutPopup(new Frame(engine,options,top,"中"),narrow,scale);
             Check(toast.Height<r.Height && popup.Hit(new Point(x,x))==-99,"toast is not selectable");
             tests++;
         }
-        engine.Reset(); options.Large=false;
-        Console.WriteLine("Candidate layout passed: {0} scale/size combinations",tests);
+        engine.Reset(); options.CandidateSkin="system"; options.CandidateSize=16; options.Vertical=false;
+        Console.WriteLine("Candidate layout passed: {0} skin/scale/size/layout combinations",tests);
     }
 
     internal static void Unit(Engine engine, Options options)
@@ -109,6 +126,18 @@ internal static class Checks
         engine.Handle(Keys.PageUp);
         Check(engine.Page == 0, "page up");
         Check(engine.Handle(Keys.Escape).Eaten && !engine.Composing, "escape");
+        Type("shi");
+        engine.Handle(Keys.PageDown); engine.Handle(Keys.PageDown);
+        string deep=engine.Choices[2*Engine.PageSize].Text;
+        Check(engine.Handle(Keys.Space).Text==deep,"third-page selection");
+        Type("shi");
+        Check(engine.Source=="常用" && engine.Choices[0].Text==deep,"remember third-page selection");
+        for (int i=0;i<3;i++) engine.Handle(Keys.PageDown);
+        Check(new Frame(engine,options,Rectangle.Empty).Tag=="","no first-page label on later pages");
+        Check(engine.Choices.Count(c=>c.Text==deep)==1,"no repeated third-page selection");
+        for (int i=0;i<3;i++) engine.Handle(Keys.PageUp);
+        Check(engine.TogglePin(0) && engine.TogglePin(0),"pin and unpin remembered word");
+        engine.ClearMemory();
         Check(!engine.Handle(Keys.Tab).Eaten && !engine.Handle(Keys.Space).Eaten, "pass through");
         engine.Handle(Keys.ShiftKey);
         Check(!engine.Handle(Keys.A).Eaten, "English");
@@ -123,6 +152,29 @@ internal static class Checks
         options.Phrases["mycode"] = "Hi，我稍后回复。";
         Type("mycode");
         Check(engine.Handle(Keys.Space).Text == "Hi，我稍后回复。", "shortcut");
+        options.Phrases.Clear();
+        const string sentence="woshifenzhonghoudao";
+        options.Sentence=false;
+        Type(sentence);
+        string baseline=engine.Choices[0].Text;
+        options.Sentence=true;
+        Type(sentence);
+        Check(engine.Source=="整句" && engine.Choices[0].Text=="我十分钟后到" &&
+            engine.Choices[1].Text==baseline,"sentence time boundary and retained original");
+        Check(engine.Handle(Keys.D2).Text==baseline,"native sentence remains selectable");
+        Type(sentence);
+        Check(engine.Source=="常用" && engine.Choices[0].Text==baseline,"explicit selection wins");
+        engine.ClearMemory();
+        Type(sentence);
+        Check(engine.TogglePin(0) && engine.Source=="置顶" && engine.TogglePin(0),"pin a local sentence");
+        Check(engine.Handle(Keys.Space).Text=="我十分钟后到","commit local sentence");
+        engine.SetPrivate(true); Type(sentence);
+        Check(engine.Choices[0].Text==baseline && engine.Choices.All(c=>c.Index!=Choice.Sentence),
+            "private mode keeps native conversion");
+        engine.SetPrivate(false);
+        options.Phrases[sentence]="自定义优先";
+        Type(sentence);
+        Check(engine.Handle(Keys.Space).Text=="自定义优先","phrase before automatic sentence");
         options.Phrases.Clear();
         Type("orq");
         Check(engine.Handle(Keys.Space).Text.Contains("年"), "date");
@@ -150,8 +202,14 @@ internal static class Checks
         Check(engine.Hint.Length == 0, "stale response");
         Type("shenti"); engine.Handle(Keys.Space);
         engine.SetCode("huifu");
+        var original=engine.Choices.Take(Engine.PageSize).Select(c=>c.Text).ToArray();
         engine.Apply(p);
         Check(engine.Choices[0].Text == "回复" && engine.Hint == "恢复", "stable order");
+        engine.Handle(Keys.PageDown);
+        Check(engine.Page==1 && engine.Hint=="","hide first-page hint");
+        engine.Handle(Keys.PageUp);
+        Check(original.SequenceEqual(engine.Choices.Take(Engine.PageSize).Select(c=>c.Text)) &&
+            engine.Hint=="恢复","stable numbering after returning to first page");
         Check(engine.Handle(Keys.Tab).Text == "恢复", "Tab accept");
         engine.Reset();
         engine.Apply(p);
@@ -328,6 +386,8 @@ internal static class Checks
             options.Remember = false;
             Basic(engine,"typing");Basic(engine,"holdout");
             if(args.Contains("--external"))Basic(engine,"tatoeba");
+            if(args.Contains("--extra"))Basic(engine,"tatoeba-extra");
+            if(args.Contains("--release-sample"))Basic(engine,"tatoeba-release");
             if (args.Contains("--fuzz")) Fuzz(engine);
             if (args.Contains("--model")) {ModelBench(engine,"homophones");ModelBench(engine,"context-extra");}
             if (args.Contains("--replay")) Replay(rime,options,60);

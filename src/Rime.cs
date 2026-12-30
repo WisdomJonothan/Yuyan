@@ -202,6 +202,7 @@ internal sealed class Rime : IDisposable
 
 internal sealed class Choice
 {
+    internal const int Sentence = -2; // Complete, pronunciation-constrained local alternative.
     internal readonly string Text;
     // -1 is a local, explicitly configured phrase.
     internal readonly int Index;

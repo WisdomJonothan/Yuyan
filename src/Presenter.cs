@@ -10,23 +10,37 @@ namespace Yuyan;
 // the decoder, its mutable candidate list or Ollama.
 internal sealed class Frame
 {
-    internal readonly bool Dark, Large, Composing, HasMore;
-    internal readonly int Highlight, Page;
-    internal readonly string Title, Tag, Hint, Toast;
+    internal readonly bool Vertical, Composing, HasMore;
+    internal readonly int FontSize, Highlight, Page;
+    internal readonly string Skin, Title, Tag, Hint, Toast;
     internal readonly string[] Items;
     internal readonly Rectangle Caret;
-    internal Frame(Engine engine, Options options, Rectangle caret, string toast = "")
+    private Frame(Options options)
     {
-        Caret=caret; Toast=toast; Dark=options.Dark; Large=options.Large;
+        Skin=options.CandidateSkin; FontSize=options.CandidateSize; Vertical=options.Vertical;
+    }
+    internal Frame(Engine engine, Options options, Rectangle caret, string toast = "") : this(options)
+    {
+        Caret=caret; Toast=toast;
         Composing=engine.Composing; Highlight=engine.Highlight;
         HasMore=engine.HasMore; Page=engine.Page;
         Title=engine.Cursor==engine.Raw.Length ? engine.Preedit : engine.Raw.Insert(engine.Cursor,"│");
         if (engine.Choices.Count==0 && engine.Source=="拆字") Title+="   部件或笔画";
         if (engine.Choices.Count==0 && engine.Source=="换算") Title+="   数字或算式";
-        Tag=engine.Private ? "隐私" : engine.Source;
+        // Labels such as 置顶 or 常用 refer to the first candidate, not
+        // whichever item happens to be highlighted on a later page.
+        Tag=engine.Private ? "隐私" : Page==0 || engine.Source is "拆字" or "换算" ? engine.Source : "";
         Hint=toast=="" ? engine.Display(engine.Hint) : "";
         Items=engine.Choices.Skip(Page*Engine.PageSize).Take(Engine.PageSize)
             .Select(c=>engine.Display(c.Text)).ToArray();
+    }
+
+    // Settings preview uses the actual renderer without touching the live engine.
+    internal Frame(Options options, string[] sample) : this(options)
+    {
+        Composing=HasMore=true;
+        Title="ni hao"; Tag=Hint=Toast="";
+        Items=sample;
     }
 }
 

@@ -1,6 +1,7 @@
 package io.github.wisdomjonothan.yuyan;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -14,6 +15,7 @@ import android.view.*;
 import android.view.inputmethod.*;
 import android.widget.*;
 import java.util.*;
+import java.io.*;
 
 public final class HomeActivity extends Activity {
     private static final int INK=0xff162e32, TEAL=0xff006f65, QUIET=0xff586e73, WHITE=Color.WHITE;
@@ -21,7 +23,62 @@ public final class HomeActivity extends Activity {
     private LinearLayout root;
     private TextView status;
     private final Map<String,Switch> switches=new LinkedHashMap<>();
-    private RadioGroup hands;
+    private RadioGroup hands,skins;
+    private EditText phrases;
+    private static final int IMPORT=71, EXPORT=72;
+    private void notifyUser(String text){Toast.makeText(this,text,Toast.LENGTH_LONG).show();}
+
+    private void pickFile(int op){
+        Intent intent;
+        if(op==IMPORT){
+            intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*");
+        }else{
+            if(prefs.getString("phrases","").isEmpty()){notifyUser("请先保存要导出的短语");return;}
+            intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/tab-separated-values");
+            intent.putExtra(Intent.EXTRA_TITLE,"yuyan-phrases.tsv");
+        }
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        try{startActivityForResult(intent,op);}
+        catch(android.content.ActivityNotFoundException e){notifyUser("设备上没有可用的文件选择器");}
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(result!=RESULT_OK || data==null || data.getData()==null || (request!=IMPORT && request!=EXPORT))return;
+        android.net.Uri uri=data.getData();
+        if(!"content".equals(uri.getScheme())){notifyUser("请选择系统文件管理器中的文档");return;}
+        String saved=prefs.getString("phrases","");
+        // Some document providers take time to open. Never block the UI or IME
+        // on provider I/O, and never retain access after the user-selected file.
+        new Thread(()->{
+            try{
+                if(request==IMPORT){
+                    PhraseBook file;
+                    try(InputStream in=getContentResolver().openInputStream(uri)){file=PhraseBook.read(in);}
+                    runOnUiThread(()->{if(!isDestroyed()&&!isFinishing())mergeDraft(file);});
+                }else{
+                    PhraseBook book=PhraseBook.parse(saved,' ');
+                    try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){book.write(out);}
+                    runOnUiThread(()->notifyUser("已导出 "+book.entries.size()+" 条已保存的短语"));
+                }
+            }catch(IOException|RuntimeException e){
+                runOnUiThread(()->notifyUser(request==IMPORT?"导入失败，请检查 UTF-8、制表符和 500 条上限。现有短语已保留。":"导出未完成，请重试"));
+            }
+        },"Yuyan-phrases").start();
+    }
+    private void mergeDraft(PhraseBook file){
+        try{
+            if(file.entries.isEmpty()){notifyUser("文件里没有短语");return;}
+            PhraseBook draft=PhraseBook.parse(phrases.getText().toString(),' ');
+            PhraseBook keep=draft.merge(file,false),replace=draft.merge(file,true);
+            int conflicts=draft.conflicts(file),added=keep.entries.size()-draft.entries.size();
+            AlertDialog.Builder confirm=new AlertDialog.Builder(this).setTitle("导入快捷短语")
+                .setMessage("新增 "+added+" 条，编码冲突 "+conflicts+" 条。合并到编辑框后，点「保存短语」才会生效。")
+                .setNegativeButton("取消",null)
+                .setPositiveButton(conflicts>0?"保留本机":"合并",(d,w)->phrases.setText(keep.format(' ')));
+            if(conflicts>0)confirm.setNeutralButton("用文件中的短语",(d,w)->phrases.setText(replace.format(' ')));
+            confirm.show();
+        }catch(IOException e){notifyUser(e.getMessage());}
+    }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private GradientDrawable surface(int color,int radius){
         GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(radius));return g;
@@ -81,15 +138,32 @@ public final class HomeActivity extends Activity {
         button(setup,"1   打开系统键盘设置",true,()->startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)));
         button(setup,"2   选择语燕拼音",false,this::inputPicker);
         LinearLayout test=card("试打一下");
-        text(test,"九键输入 64426 或在 26 键输入 nihao，点选「你好」。",14,QUIET,false,7);
+        text(test,"打 nihao 或九键 64426 选「你好」。滑动空格修改拼音。九键可以依次点 ni、hao 限定读音。",14,QUIET,false,7);
         EditText field=new EditText(this);field.setHint("在这里试打");field.setTextColor(INK);
         field.setHintTextColor(QUIET);field.setTextSize(18);field.setSaveEnabled(false);
         field.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         append(test,field,82,12);
+        LinearLayout look=card("键盘皮肤");
+        text(look,"在键盘上点「皮肤」也能直接试色。",14,QUIET,false,6);
+        skins=append(look,new RadioGroup(this),-2,6);
+        for(Skin skin:Skin.values()){
+            RadioButton choice=new RadioButton(this);
+            Skin.Colors c=skin.colors(getResources().getConfiguration());
+            choice.setId(View.generateViewId());choice.setText(skin.label);choice.setTextSize(16);
+            choice.setTextColor(c.ink);choice.setBackground(surface(c.base,12));
+            choice.setButtonTintList(android.content.res.ColorStateList.valueOf(c.accent));
+            GradientDrawable swatch=surface(c.action,6);
+            swatch.setBounds(0,0,dp(36),dp(24));choice.setCompoundDrawables(null,null,swatch,null);
+            choice.setPadding(dp(5),0,dp(14),0);
+            RadioGroup.LayoutParams lp=new RadioGroup.LayoutParams(-1,dp(48));lp.topMargin=dp(5);
+            skins.addView(choice,lp);
+        }
+        skins.setOnCheckedChangeListener((group,id)->{
+            int index=group.indexOfChild(group.findViewById(id));
+            if(index>=0)Skin.values()[index].save(prefs);
+        });
         LinearLayout settings=card("键盘偏好");
         toggle(settings,"默认使用九宫格","nine",false);
-        toggle(settings,"跟随系统深色模式","autoTheme",true);
-        toggle(settings,"固定深色（关闭跟随后生效）","dark",false);
         toggle(settings,"加高按键","large",false);
         toggle(settings,"按键触感","haptic",true);
         toggle(settings,"本次运行记住选词","memory",true);
@@ -110,8 +184,8 @@ public final class HomeActivity extends Activity {
         });
         text(settings,"支持常规竖屏手机。侧栏可直接换手或恢复全宽。键盘偏好在下次打开键盘时应用。",14,QUIET,false,6);
         LinearLayout custom=card("快捷短语");
-        text(custom,"26 键输入 orq、osj、oxq 可选日期、时间、星期。自定义短语每行一条，用空格隔开缩写和短语。",14,QUIET,false,6);
-        EditText phrases=new EditText(this);phrases.setText(prefs.getString("phrases",""));
+        text(custom,"26 键输入 orq、osj、oxq 可选日期、时间、星期。每行用空格隔开缩写和短语。例如保存 wdr 我到了，九键打 937 也可点选。",14,QUIET,false,6);
+        phrases=new EditText(this);phrases.setText(prefs.getString("phrases",""));
         phrases.setHint("wdr 我到了");phrases.setTextSize(16);phrases.setGravity(Gravity.TOP);
         phrases.setTextColor(INK);phrases.setHintTextColor(QUIET);
         phrases.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
@@ -119,14 +193,16 @@ public final class HomeActivity extends Activity {
         phrases.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         append(custom,phrases,110,10);
         button(custom,"保存短语",false,()->{
-            String source=phrases.getText().toString().trim();
-            String[] lines=source.split("\\r?\\n");
-            boolean valid=lines.length<=200;
-            for(String line:lines)if(!line.isEmpty()&&!line.matches("[a-z]{2,18} [^\\p{Cc}]{1,80}"))valid=false;
-            if(valid)prefs.edit().putString("phrases",source).apply();
-            Toast.makeText(this,valid?"已保存":"最多 200 条，每条用 2–18 个小写字母、空格和 1–80 字。",Toast.LENGTH_LONG).show();
+            try{
+                PhraseBook book=PhraseBook.parse(phrases.getText().toString(),' ');
+                prefs.edit().putString("phrases",book.format(' ')).apply();
+                notifyUser("已保存 "+book.entries.size()+" 条短语");
+            }catch(IOException e){notifyUser(e.getMessage());}
         });
-        text(custom,"长按完整候选可置顶，再次长按取消。自定义短语优先于置顶词。",14,QUIET,false,12);
+        text(custom,"与电脑交换 TSV 文件。最多 500 条，缩写用 2–24 个小写字母。导出的是已保存的明文短语，请选择可信位置。",14,QUIET,false,12);
+        button(custom,"导入电脑短语",false,()->pickFile(IMPORT));
+        button(custom,"导出已保存的短语",false,()->pickFile(EXPORT));
+        text(custom,"长按完整候选可置顶，再次长按取消。26 键优先显示短语。九键保留原首选，短语排在后面。",14,QUIET,false,12);
         button(custom,"清除所有置顶词",false,()->new android.app.AlertDialog.Builder(this)
             .setTitle("清除置顶词？").setMessage("九键和 26 键的置顶记录都将删除，自定义短语保留。")
             .setNegativeButton("取消",null).setPositiveButton("清除",(d,which)->{
@@ -136,7 +212,7 @@ public final class HomeActivity extends Activity {
         LinearLayout about=card("离线与隐私");
         text(about,"本版使用本地词典和联想数据，无联网权限。自定义短语和置顶词仅存储在本机。隐私模式暂停联想、记忆和个人短语，系统标记的密码框自动切换为英文或数字。",14,QUIET,false,8);
         text(about,"长按字母输入数字或符号，空格左右滑动移动光标。键盘顶部可切换九键和 26 键，长按「中/英」切换系统输入法。",14,QUIET,false,10);
-        text(about,"语燕 0.1.0   ·   GPL-3.0\n词库由雾凇拼音、万象词频与语燕短语编译。",13,QUIET,false,12);
+        text(about,"语燕 0.1.3   ·   GPL-3.0\n词库由雾凇拼音、万象词频与语燕短语编译。",13,QUIET,false,12);
         button(about,"开源项目与许可",false,()->{
             try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/WisdomJonothan/Yuyan")));}
             catch(android.content.ActivityNotFoundException ignored){}
@@ -149,6 +225,7 @@ public final class HomeActivity extends Activity {
             toggle.setChecked(prefs.getBoolean(item.getKey(),toggle.isChecked()));
         }
         hands.check(hands.getChildAt(Math.min(2,Math.max(0,prefs.getInt("hand",0)))).getId());
+        skins.check(skins.getChildAt(Skin.read(prefs).ordinal()).getId());
         InputMethodManager imm=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
         boolean enabled=false,active=false;
         String id=Settings.Secure.getString(getContentResolver(),Settings.Secure.DEFAULT_INPUT_METHOD);

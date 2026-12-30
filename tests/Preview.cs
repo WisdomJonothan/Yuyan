@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Linq;
 using System.Windows.Forms;
 namespace Yuyan;
 internal static class Preview
@@ -18,7 +19,7 @@ internal static class Preview
     {
         Directory.CreateDirectory("artifacts");
         Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
-        var opts=new Options();
+        var opts=new Options{ CandidateSkin="light" };
         using var rime=new Rime(Path.Combine(Path.GetTempPath(),"YuyanScreens"));
         var e=new Engine(rime,opts,null);
         using var predictor=new Predictor();
@@ -27,13 +28,38 @@ internal static class Preview
         panel.Location=new Point(-15000,-15000);
         panel.ShowInTaskbar=false;
         panel.Show();
-        for(int i=0;i<4;i++)
+        for(int i=0;i<5;i++)
         {
             panel.Go(i);
             if(i==0)panel.Example("医生说我的身体正在逐渐","");
             Application.DoEvents();
             Capture(panel,"screen"+i);
         }
+        var widgets=panel.Controls.OfType<Panel>().Single().Controls.OfType<Panel>()
+            .SelectMany(p=>p.Controls.Cast<Control>()).ToArray();
+        void Press(string label) => widgets.OfType<ActionButton>().Single(b=>b.Text==label).PerformClick();
+        int saves=0;
+        panel.SaveAppearance+=()=>saves++;
+        widgets.OfType<RadioButton>().Single(b=>b.AccessibleName=="暮紫").Checked=true;
+        Press("大号"); Press("竖排");
+        if (opts.CandidateSkin!="violet" || opts.CandidateSize!=22 || !opts.Vertical || saves!=3)
+            throw new InvalidOperationException("Appearance controls");
+        Application.DoEvents();
+        Capture(panel,"screen4-violet");
+        Press("恢复默认外观");
+        if (opts.CandidateSkin!="system" || opts.CandidateSize!=16 || opts.Vertical || saves!=4)
+            throw new InvalidOperationException("Appearance reset");
+        foreach (string label in new[] { "云岫", "星湾" })
+        {
+            widgets.OfType<RadioButton>().Single(b=>b.AccessibleName==label).Checked=true;
+            Application.DoEvents();
+            Capture(panel,"screen4-"+opts.CandidateSkin);
+            Press("竖排");
+            Application.DoEvents();
+            Capture(panel,"screen4-"+opts.CandidateSkin+"-vertical");
+            Press("横排");
+        }
+        opts.CandidateSkin="light";
         panel.Hide();
         using var candidate=new CandidateWindow();
         void Popup(string name)
@@ -45,15 +71,25 @@ internal static class Preview
         e.Example("医生说我的身体正在逐渐","");
         e.Apply(new Prediction(e.Context,"恢复正常",new(){{"恢复",.85}},1));
         e.SetCode("huifu"); Popup("candidate");
-        opts.Dark=true; Popup("candidate-dark"); opts.Dark=false;
+        opts.CandidateSkin="dark"; Popup("candidate-dark");
+        opts.CandidateSkin="celadon"; Popup("candidate-celadon");
+        foreach (string skin in new[]{ "peaks", "orbit" })
+        {
+            opts.CandidateSkin=skin;
+            Popup("candidate-"+skin);
+            opts.Vertical=true; Popup("candidate-"+skin+"-vertical");
+            opts.Vertical=false;
+        }
+        opts.CandidateSkin="violet"; opts.CandidateSize=19; opts.Vertical=true; Popup("candidate-violet");
+        opts.CandidateSkin="light"; opts.CandidateSize=16; opts.Vertical=false;
         e.SetCode("shurufa"); Popup("normal");
         e.Handle(Keys.Oemplus); Popup("page");
         e.SetCode("woxiangqubeijing"); Popup("long");
         e.SetCode("nihao"); Popup("hello");
         e.SetCode("huifu"); e.Handle(Keys.Left); Popup("cursor");
-        opts.Dark=true;
+        opts.CandidateSkin="dark";
         e.SetCode("xiaolian"); Popup("dark");
-        opts.Large=true;
+        opts.CandidateSize=22;
         e.SetCode("v12345.67"); Popup("money");
         e.SetCode("u"); Popup("u");
         e.Example("文件被误删了还能","huifu");

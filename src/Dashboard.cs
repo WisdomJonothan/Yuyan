@@ -29,7 +29,7 @@ internal sealed class Dashboard : Form
     private string text = "";
     internal bool AllowClose { get; set; }
     internal bool Testing => Visible && selected == 0 && editor != null && editor.Focused;
-    internal event Action RefreshPopup, SaveOptions, ExitRequested;
+    internal event Action RefreshPopup, SaveOptions, SaveAppearance, ExitRequested;
     internal event Action<Keys,bool> KeyStroke;
     internal event Action ResetInput;
     internal event Action ShowSetup;
@@ -42,7 +42,7 @@ internal sealed class Dashboard : Form
     internal Dashboard(Options o, Engine e, Predictor p)
     {
         engine = e; settings = o; predictor = p;
-        Text = "语燕拼音";
+        Text = Program.Title;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.None;
@@ -57,12 +57,14 @@ internal sealed class Dashboard : Form
         Font = F(14);
         page.Bounds = R(179,0,685,576); page.BackColor = Style.Paper;
         Controls.Add(page);
-        for (int i=0;i<4;i++)
+        var sections = new[]{ "输入体验", "输入设置", "快捷短语", "使用帮助", "候选窗外观" };
+        for (int i=0;i<sections.Length;i++)
         {
             int dest = i;
-            var item = new ActionButton(new[]{"输入体验", "输入设置", "快捷短语", "使用帮助"}[i]) {
-                Bounds = R(16,108+52*i,146,42), AlignStart = true, Font = F(15),
-                BackColor = Color.White, TabIndex = i+1
+            int row = i switch { 4 => 2, >=2 => i+1, _ => i };
+            var item = new ActionButton(sections[i]) {
+                Bounds = R(16,108+52*row,146,42), AlignStart = true, Font = F(15),
+                BackColor = Color.White, TabIndex = row+1
             };
             item.Click += (_,_) => Go(dest);
             nav.Add(item); Controls.Add(item);
@@ -136,6 +138,7 @@ internal sealed class Dashboard : Form
             case 1: Preferences(); break;
             case 2: Phrases(); break;
             case 3: HelpPage(); break;
+            case 4: AppearancePage(); break;
         }
         page.ResumeLayout(true);
         UpdateState();
@@ -170,9 +173,15 @@ internal sealed class Dashboard : Form
         Btn("srf   ·   简拼",237,382,190,45,()=>Example("","srf"));
         Btn("orq   ·   今天的日期",440,382,213,45,()=>Example("","orq"));
         var note=Box(31,450,622,98);
-        L("在其他应用中使用",18,12,373,30,15,true,Style.Ink,note);
-        L("安装后按 Win + 空格切到「语燕拼音」，轻按 Shift 切换中英文。",18,45,459,35,13,false,Style.Quiet,note);
-        Btn("查看帮助",491,28,110,40,()=>Go(3),true,note);
+        if(Program.PracticeOnly){
+            L("试用版仅在此窗口输入",18,12,373,30,15,true,Style.Ink,note);
+            L("设置单独保存。试试不同的皮肤、字号和竖排候选。",18,45,459,35,13,false,Style.Quiet,note);
+            Btn("调整外观",491,28,110,40,()=>Go(4),true,note);
+        }else{
+            L("在其他应用中使用",18,12,373,30,15,true,Style.Ink,note);
+            L("安装后按 Win + 空格切到「语燕拼音」，轻按 Shift 切换中英文。",18,45,459,35,13,false,Style.Quiet,note);
+            Btn("查看帮助",491,28,110,40,()=>Go(3),true,note);
+        }
     }
 
     internal void Example(string prefix,string code)
@@ -260,12 +269,150 @@ internal sealed class Dashboard : Form
         Toggle("繁体输出",328,57,settings.Traditional,v=>settings.Traditional=v,cfg);
         Toggle("记住本次运行中的选词",20,94,settings.Remember,v=>{settings.Remember=v;engine.ClearMemory();},cfg);
         Toggle("表情与符号候选",328,94,settings.Emoji,v=>settings.Emoji=v,cfg);
-        Toggle("深色候选窗",20,131,settings.Dark,v=>settings.Dark=v,cfg);
-        Toggle("放大候选字",328,131,settings.Large,v=>settings.Large=v,cfg);
-        Toggle("中英混输候选",20,168,settings.English,v=>settings.English=v,cfg);
-        Toggle("智能整句建议",328,168,settings.Sentence,v=>settings.Sentence=v,cfg);
+        Toggle("中英混输候选",20,131,settings.English,v=>settings.English=v,cfg);
+        Toggle("智能整句建议",328,131,settings.Sentence,v=>settings.Sentence=v,cfg);
+        Btn("候选窗外观",18,170,131,34,()=>Go(4),false,cfg);
+        L("更换皮肤、字号和排列方式",163,170,404,34,13,false,Style.Quiet,cfg);
         Btn("清除选词记忆",31,507,147,40,()=>{engine.ClearMemory();MessageBox.Show(this,"已清除本次选词记忆。","语燕");});
         Btn("模型检测与下载",455,507,198,40,()=>ShowSetup?.Invoke(),true);
+    }
+
+    private void AppearancePage()
+    {
+        Title("候选窗外观","选择皮肤、字号和排列方式。改动会自动保存，下次打字时生效。");
+        var samples=Box(31,103,622,103);
+        var preview=Box(31,222,390,326);
+        L("效果预览",17,11,165,30,16,true,Style.Ink,preview);
+        var caption=L("",177,11,196,30,14,false,Style.Teal,preview);
+        caption.TextAlign=ContentAlignment.MiddleRight;
+        var image=Add(new PictureBox { BackColor=Style.Paper,SizeMode=PictureBoxSizeMode.CenterImage,
+            AccessibleName="候选窗示例，拼音 ni hao" },15,52,360,258,preview);
+        image.Disposed+=(_,_)=>image.Image?.Dispose();
+
+        var controls=Box(436,222,217,326);
+        L("候选字号",16,11,174,30,16,true,Style.Ink,controls);
+        var swatches=new List<RadioButton>();
+        var sizes=new List<ActionButton>();
+        var layouts=new List<ActionButton>();
+        void SelectButton(List<ActionButton> group,int active)
+        {
+            for (int i=0;i<group.Count;i++)
+            {
+                group[i].Selected=i==active;
+                group[i].AccessibleDescription=i==active ? "已选择" : "";
+                group[i].Invalidate();
+            }
+        }
+        void RefreshExample(bool save=true)
+        {
+            SelectButton(sizes,(settings.CandidateSize-16)/3);
+            SelectButton(layouts,settings.Vertical ? 1 : 0);
+            var palette=Palette.Resolve(settings.CandidateSkin);
+            caption.Text=Palette.Skins.First(s=>s.Id==settings.CandidateSkin).Label+"  ·  "+
+                (settings.Vertical?"竖排":"横排");
+            using var popup=new CandidateWindow { BackColor=palette.Surface };
+            var frame=new Frame(settings,new[]{ "你好", "拟好", "你", "呢", "尼" });
+            var area=Rectangle.Inflate(image.ClientRectangle,-D(5),-D(5));
+            popup.Size=popup.LayoutPopup(frame,area,scale).Size;
+            using var candidate=new Bitmap(popup.Width,popup.Height);
+            popup.DrawToBitmap(candidate,popup.ClientRectangle);
+            var rendered=new Bitmap(image.Width,image.Height);
+            using (var g=Graphics.FromImage(rendered))
+            {
+                g.SmoothingMode=SmoothingMode.AntiAlias;
+                g.Clear(Color.White);
+                using var clipping=Style.Round(image.ClientRectangle,D(10));
+                g.SetClip(clipping);
+                g.Clear(Style.Paper);
+                int left=(image.Width-popup.Width)/2, top=(image.Height-popup.Height)/2;
+                if (palette.Illustrated)
+                {
+                    int height=settings.Vertical ? image.Height : Math.Min(image.Height,D(158));
+                    g.Clear(palette.Night ? Color.FromArgb(19,20,60) : Color.FromArgb(255,248,233));
+                    Scenery.Draw(g,new Rectangle(0,image.Height-height,image.Width,height),palette,true);
+                    if (settings.Vertical) left=D(16);
+                    else top=Math.Min(top,D(38));
+                }
+                var rect=new Rectangle(left,top,popup.Width,popup.Height);
+                for (int i=8;i>0;i-=2)
+                {
+                    var shadow=Rectangle.Inflate(rect,D(i),D(i));
+                    shadow.Offset(0,D(3));
+                    Style.Fill(g,shadow,D(9+i),Color.FromArgb(6,17,31,48));
+                }
+                using var mask=Style.Round(rect,D(9));
+                g.SetClip(mask,CombineMode.Intersect);
+                g.DrawImageUnscaled(candidate,left,top);
+            }
+            var previous=image.Image;
+            image.Image=rendered;
+            previous?.Dispose();
+            if (save) SaveAppearance?.Invoke();
+        }
+        int offset=12;
+        for (int i=0;i<Palette.Skins.Length;i++)
+        {
+            var skin=Palette.Skins[i];
+            int width=skin.Id=="system" ? 84 : skin.Id is "peaks" or "orbit" ? 98 : 72;
+            var b=Add(new RadioButton { Appearance=Appearance.Button, AccessibleName=skin.Label,
+                Checked=skin.Id==settings.CandidateSkin, Cursor=Cursors.Hand, FlatStyle=FlatStyle.Flat,
+                Font=F(14) },offset,10,width,82,samples);
+            offset+=width+5;
+            b.FlatAppearance.BorderSize=0;
+            b.Paint+=(_,e)=>{
+                var g=e.Graphics;
+                g.Clear(Color.White);
+                g.SmoothingMode=SmoothingMode.AntiAlias;
+                var p=Palette.Resolve(skin.Id);
+                Style.Fill(g,R(1,1,width-3,79),D(10),b.Checked?Style.Mint:Color.White,b.Checked?Style.Teal:Style.Line);
+                var art=R(6,6,width-12,40);
+                var center=Style.Format|TextFormatFlags.HorizontalCenter;
+                if (p.Illustrated)
+                {
+                    var state=g.Save();
+                    using var clip=Style.Round(art,D(6));
+                    g.SetClip(clip);
+                    Scenery.Draw(g,art,p,true);
+                    g.Restore(state);
+                }
+                else
+                {
+                    Style.Fill(g,art,D(6),p.Surface,p.Edge);
+                    Style.Fill(g,R(10,11,width/2-10,30),D(4),p.Selection);
+                    TextRenderer.DrawText(g,"语",b.Font,R(10,11,width/2-10,30),p.SelectedInk,center);
+                    TextRenderer.DrawText(g,"燕",b.Font,R(width/2,11,width/2-6,30),p.Ink,center);
+                }
+                TextRenderer.DrawText(g,skin.Label,b.Font,R(4,47,width-8,29),b.Checked?Style.Teal:Style.Ink,center);
+                if (b.Focused) ControlPaint.DrawFocusRectangle(g,R(5,49,width-10,26));
+            };
+            b.CheckedChanged+=(_,_)=>{
+                if (!b.Checked || settings.CandidateSkin==skin.Id) return;
+                settings.CandidateSkin=skin.Id;
+                RefreshExample();
+            };
+            swatches.Add(b);
+        }
+        for (int i=0;i<3;i++)
+        {
+            int size=16+3*i;
+            sizes.Add(Btn(new[]{"标准","中号","大号"}[i],15+64*i,51,58,38,
+                ()=>{settings.CandidateSize=size;RefreshExample();},false,controls));
+        }
+        L("排列方式",16,110,174,30,16,true,Style.Ink,controls);
+        for (int i=0;i<2;i++)
+        {
+            bool vertical=i==1;
+            layouts.Add(Btn(vertical?"竖排":"横排",15+96*i,150,90,38,
+                ()=>{settings.Vertical=vertical;RefreshExample();},false,controls));
+        }
+        L("↑ ↓ 选词，空格确认",16,204,190,26,13,false,Style.Quiet,controls);
+        L("用 - 和 = 翻页",16,230,190,26,13,false,Style.Quiet,controls);
+        Btn("恢复默认外观",15,271,186,38,()=>{
+            settings.CandidateSize=16;settings.Vertical=false;
+            settings.CandidateSkin="system";swatches[0].Checked=true;
+            RefreshExample();
+        },false,controls);
+        RefreshExample(false);
     }
 
     private void Phrases()
@@ -351,6 +498,10 @@ internal sealed class Dashboard : Form
             new[]{"系统工具","Win + H 语音，Win + V 剪贴板，Win + 句号打开表情。"},
             new[]{"安装与卸载","运行安装程序启用系统输入。在 Windows 已安装的应用中卸载。"}
         };
+        if(Program.PracticeOnly){
+            rows[0]=new[]{"试用范围","仅在「输入体验」试打。轻按 Shift 切换中英文。"};
+            rows[7]=new[]{"单独保存","试用版设置保存在 %LOCALAPPDATA%\\YuyanPreview。"};
+        }
         for(int i=0;i<rows.Length;i++){
             L(rows[i][0],15,10+i*40,120,36,14,true,Style.Teal,box);
             L(rows[i][1],137,10+i*40,469,36,13,false,Style.Ink,box);
