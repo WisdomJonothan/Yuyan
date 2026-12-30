@@ -11,7 +11,7 @@
 
 namespace yuyan {
 
-// YYN1 and YYS1 are read directly from the keyboard's mapped resources.
+// YYN1, YYS1 and YYG1 are read directly from the keyboard's mapped resources.
 // The large quantized input and output rows remain in those mappings.
 class SentenceModel {
     using Bytes=std::string_view;
@@ -22,7 +22,9 @@ class SentenceModel {
     static constexpr size_t outputScale=inputRows+vocab*gates,outputRows=outputScale+4*vocab;
     using State=std::array<float,hidden>;
     static constexpr size_t common=2560;
-    Bytes data,associations;
+    static constexpr size_t gapWidth=96,gapBias=alphabet+2*vocab;
+    static constexpr size_t gapScale=gapBias+4*vocab,gapRows=gapScale+4*vocab;
+    Bytes data,associations,gapData;
     std::vector<uint16_t> index;
     std::vector<float> matrix;
     std::array<float,gates> bias{};
@@ -73,6 +75,19 @@ class SentenceModel {
         for(size_t i=0;i<hidden;++i)dot+=int8_t(o[i])*h[i];
         return dot*scale+read<float>(data,outputBias+4*target)-(target?0.f:5.f);
     }
+    double gapTokens(uint16_t a,uint16_t b,uint16_t x,uint16_t d,uint16_t e) const {
+        if(!x)return -12;
+        const char *rows=gapData.data()+gapRows;
+        auto left2=rows+a*gapWidth,left1=rows+(vocab+b)*gapWidth;
+        auto right1=rows+(2*vocab+d)*gapWidth,right2=rows+(3*vocab+e)*gapWidth;
+        auto output=rows+(4*vocab+x)*gapWidth;
+        int total=0;
+        for(size_t k=0;k<gapWidth;++k){
+            int h=int8_t(left2[k])+int8_t(left1[k])+int8_t(right1[k])+int8_t(right2[k]);
+            total+=std::clamp(h,-32,32)*int8_t(output[k]);
+        }
+        return read<float>(gapData,gapBias+4*x)+total*double(read<float>(gapData,gapScale+4*x))/32;
+    }
 public:
     bool loaded() const {return !data.empty();}
     void load(Bytes bytes){
@@ -104,7 +119,7 @@ public:
             }
         }
         trie.resize(384);
-        data=bytes;associations={};
+        data=bytes;associations={};gapData={};
         index=std::move(ids);matrix=std::move(transposed);bias=b;
         trie[0]={advance({},1),0.,1};
         forget();
@@ -113,6 +128,33 @@ public:
         if(!loaded() || bytes.size()!=8+common*common/2 || bytes.substr(0,4)!="YYS1" ||
            read<uint32_t>(bytes,4)!=common)throw std::runtime_error("Invalid sentence association table");
         associations=bytes.substr(8);
+    }
+    void loadGap(Bytes bytes){
+        if(!loaded() || bytes.size()!=gapRows+5*vocab*gapWidth || bytes.substr(0,4)!="YYG1" ||
+           read<uint32_t>(bytes,4)!=vocab || read<uint32_t>(bytes,8)!=gapWidth ||
+           read<uint32_t>(bytes,12)!=32 || bytes.substr(alphabet,2*vocab)!=data.substr(alphabet,2*vocab))
+            throw std::runtime_error("Invalid gap model or vocabulary");
+        for(size_t i=0;i<vocab;++i){
+            float bias=read<float>(bytes,gapBias+4*i),scale=read<float>(bytes,gapScale+4*i);
+            if(!std::isfinite(bias) || std::abs(bias)>1024 || !std::isfinite(scale) || scale<=0 || scale>1024)
+                throw std::runtime_error("Invalid gap model weights");
+        }
+        gapData=bytes;
+    }
+    bool hasGap() const {return !gapData.empty();}
+    double gap(uint16_t a,uint16_t b,uint16_t c,uint16_t d,uint16_t e) const {
+        return hasGap()?gapTokens(index[a],index[b],index[c],index[d],index[e]):0;
+    }
+    double gapScore(Bytes text) const {
+        if(!hasGap())return 0;
+        if(text.size()%3 || text.size()>3*48)throw std::runtime_error("Expected BMP Han sentence");
+        std::array<uint16_t,52> ids;
+        size_t n=text.size()/3;
+        ids[0]=ids[1]=1;ids[n+2]=ids[n+3]=2;
+        for(size_t i=0;i<n;++i)ids[i+2]=token(text,3*i);
+        double score=0;
+        for(size_t i=0;i<n;++i)score+=gapTokens(ids[i],ids[i+1],ids[i+2],ids[i+3],ids[i+4]);
+        return score;
     }
     // Non-neighbouring characters can disambiguate a sentence even across
     // long spans. The association table uses the same token IDs as YYN1.

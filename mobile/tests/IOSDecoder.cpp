@@ -1,4 +1,5 @@
 #include "../ios/Editing.hpp"
+#include "../ios/Chat.hpp"
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -69,7 +70,58 @@ static Text checkSentenceModel(){
           model.association("一丁丂")==-1,"nonadjacent even and odd tokens");
     check(model.association("一龘丁丁")==2 && model.association("一一埽")==0,
           "all eligible pairs excluding unknown and out-of-range tokens");
+    constexpr size_t width=96,scale=bias+4*v,rows=scale+4*v;
+    Text gap(rows+5*v*width,'\0');
+    gap.replace(0,4,"YYG1");
+    auto set=[&](size_t pos,auto value){std::memcpy(gap.data()+pos,&value,sizeof(value));};
+    set(4,uint32_t(v));set(8,uint32_t(width));set(12,uint32_t(32));
+    for(size_t i=0;i<v;++i)set(scale+4*i,.5f);
+    invalid=false;
+    try{model.loadGap(gap);}catch(const std::runtime_error &){invalid=true;}
+    check(invalid && !model.hasGap(),"reject a different alphabet");
+    gap.replace(16,2*v,fixture,16,2*v);
+    set(bias+4*3,.25f);
+    gap[rows+width]=8;gap[rows+(v+1)*width]=9;
+    gap[rows+(2*v+2)*width]=10;gap[rows+(3*v+2)*width]=10;
+    gap[rows+(4*v+3)*width]=char(-2);
+    model.loadGap(gap);
+    check(model.hasGap() && model.gapScore("一")==-.75 && model.gapScore("龘")==-12,
+          "gap clamp, scale and unknown token");
+    check(model.gapScore("一丁")==-.59375 && model.gap(1,1,0x4e00,0x4e01,2)==-.59375,
+          "gap uses both sides of the target");
     return fixture;
+}
+static void checkChat(View table){
+    Chat shipped;shipped.load(table);
+    size_t count=std::count(table.begin(),table.end(),'\n')+(!table.empty() && table.back()!='\n');
+    check(count && shipped.size()==count,"valid bundled chat suggestions");
+    Chat chat;
+    chat.load("你好吗\tni'hao'ma\t99\n你好呀\tni'hao'ya\t98\n你很忙\tni'hen'mang\t97\n"
+              "错项\tcuo'xiang\t10\n坏读音\thuai''yin\t10\ninvalid");
+    check(chat.size()==3,"discard malformed chat entries");
+    for(bool nine:{false,true}){
+        auto draft=[&](Text code){
+            Composition result;
+            for(char ch:nine?Decoder::digits(code):code)check(result.insert(ch),"chat input");
+            return result;
+        };
+        for(auto keys:{"nhm","nihm"}){
+            auto q=draft(keys);
+            auto offers=chat.matches(q,true);
+            check(offers==std::vector<Text>({"你好吗","你很忙"}),"initials, mixed pinyin and rank");
+            check(chat.matches(q,true,"你好吗")==std::vector<Text>{"你很忙"},"hide duplicate first choice");
+            check(chat.matches(q,false).empty(),"respect private and disabled suggestions");
+            q.move(-1);check(chat.matches(q,true).empty(),"no shortcut while correcting");
+            q.move(1);check(chat.matches(q,true)==offers,"cursor restored without accepting text");
+            q.erase();check(q.code.size()+1==Text(keys).size(),"backspace only removes a key");
+        }
+        auto q=draft("nih");
+        check(chat.matches(q,true)==std::vector<Text>({"你好吗","你好呀"}),"two frequent prefix matches");
+        check(q.pin("ni") && chat.matches(q,true).empty(),"no shortcut with a locked reading");
+        check(chat.matches(draft("ni"),true).empty() && chat.matches(draft("nihaoma"),true).empty(),
+              "no premature or complete-word shortcut");
+        check(!shipped.matches(draft("srkl"),true).empty(),"bundled birthday shortcut");
+    }
 }
 static void checkTerms(Decoder &d,View table){
     Terminology terms;
@@ -250,7 +302,7 @@ static void checkLinkedEdits(Decoder &d){
     }
 }
 static void checkSentencePages(){
-    for(bool compact:{false,true})for(size_t n:{1,3,5,9,20,21,32,48}){
+    for(bool compact:{false,true})for(size_t n:{1,3,5,9,20,21,32,48,64}){
         size_t cursor=0,requested=0;
         do{
             SentencePage page(n,requested,compact);
@@ -379,6 +431,33 @@ static void checkSegmentationMass(){
     check(rows.at(0).text=="安白" && std::abs(rows.at(0).score-(-1.6+std::log(2.)))<1e-8,
           "two distinct segmentations, no duplicate source bonus");
 }
+static void checkUsage(){
+    const auto le=TinyLexicon::u32;
+    TinyLexicon lex;
+    Text name=lex.word("黄小明","huang'xiao'ming");
+    Text other=lex.word("黄晓明","huang'xiao'ming");
+    lex.key("huangxiaoming",other+name);
+    lex.key("huangxiaomingshuo",lex.word("黄小明说","huang'xiao'ming'shuo"));
+    lex.key("shuo",lex.word("说","shuo"));
+    const auto bytes=lex.bytes();
+    const Text language="YYB1"+Text(4+65537*4,'\0');
+    Decoder d(bytes,{},{},{},{},{});
+    d.loadLanguage(language);
+    check(d.lookup("huangxiaoming").front().text=="黄晓明","usage fallback keeps dictionary ordering");
+    // Two little-endian keys followed by the packed frequency/name bytes.
+    // The second key has its top bit set and needs unsigned comparisons.
+    const Text table="YYU1"+le(2)+le(0x5c0f660e)+le(0x9ec4)+le(0x660e8bf4)+le(0x9ec45c0f)+char(200)+char(96);
+    d.loadUsage(table);
+    bool invalid=false;
+    try{d.loadUsage(View(table).substr(0,table.size()-1));}catch(const std::runtime_error &){invalid=true;}
+    check(invalid,"reject truncated usage table");
+    auto rows=d.lookup("huangxiaomingshuo");
+    auto word=d.replacements("huangxiaomingshuo").at(0);
+    check(!word.properName && std::abs(word.usageBias-.31)<1e-8,"unsigned four-character frequency");
+    check(rows.at(0).text=="黄小明说" && rows.at(0).roles=="他说",
+          "name normalization survives merged segmentations without changing the typed words");
+    check(d.lookup("huangxiaoming").at(0).text=="黄小明","refresh cached words after loading usage");
+}
 static void checkModelSelection(const Text &fixture){
     // Three otherwise tied paths. The model knows the last two.
     // Its preferred path must not displace a chosen reading or a user pick.
@@ -429,6 +508,27 @@ static void checkRecovery(){
         check(rows[7].text=="我想水觉" && rows[8].text=="我想水饺" && rows[9].text=="我想谁觉",
               "keep a better existing variant without using a new slot");
         for(const auto &w:rows)check(Revision::available(code,{},w),"recovered rows remain editable");
+        TinyLexicon names;
+        refs.clear();code=keys("tashuotahao");
+        for(auto value:{"他说他好","她说他好","他说她好","塔说塔好","它说它好","塌说塌好","踏说踏好"})
+            refs+=names.word(value,"ta'shuo'ta'hao");
+        names.key(code,refs);
+        auto otherBytes=names.bytes();
+        Decoder other(otherBytes,{},{},{},{},{});
+        other.loadLanguage(language);
+        auto alts=other.lookup(code);
+        check(alts.size()==8 && alts.front().text=="他说他好" && alts.back().text=="她说她好" &&
+              Revision::available(code,{},alts.back()),"one alternate pronoun reading with repeated occurrences");
+        check(other.lookup(code,"ta").size()==7,"pronoun variants never overwrite a syllable lock");
+        TinyLexicon common;
+        refs.clear();code=keys("qitashiqing");
+        for(auto value:{"其他事情","其它事情","其塔事情","七塔事情","奇塔事情","齐塔事情","棋塔事情"})
+            refs+=common.word(value,"qi'ta'shi'qing");
+        common.key(code,refs);
+        auto dict=common.bytes();
+        Decoder plain(dict,{},{},{},{},{});
+        plain.loadLanguage(language);
+        check(plain.lookup(code).size()==7,"do not rewrite non-pronominal 他 in 其他");
     }
 }
 static void editChecks(Decoder &d){
@@ -598,7 +698,7 @@ static void auditTerms(Decoder &d,const Text &data){
     }
 }
 int main(int argc,char **argv) {
-    checkSegmentationMass();checkRecovery();checkModelSelection(checkSentenceModel());
+    checkSegmentationMass();checkUsage();checkRecovery();checkModelSelection(checkSentenceModel());
     Text dir=argc>=2?Text(argv[1])+"/":"mobile/ios/Resources/";
     auto dictionary=load(dir+"pinyin.yym"), joins=load(dir+"joins.bin"),
         sounds=load(dir+"syllables.txt"), follow=load(dir+"follow.tsv"),
@@ -611,6 +711,10 @@ int main(int argc,char **argv) {
     d.loadSentence(sentence);
     const auto association=load(dir+"association.bin");
     d.loadAssociation(association);
+    const auto gap=load(dir+"gap.bin");
+    d.loadGap(gap);
+    const auto usage=load(dir+"usage.bin");
+    d.loadUsage(usage);
     bool invalid=false;
     try{d.loadLanguage(View(language).substr(0,language.size()-1));}
     catch(const std::runtime_error &){invalid=true;}
@@ -619,7 +723,7 @@ int main(int argc,char **argv) {
     try{d.loadTriples(language);}
     catch(const std::runtime_error &){invalid=true;}
     check(invalid,"reject a table of the wrong kind");
-    checkTerms(d,load(dir+"terms.tsv"));checkLearning();checkRevisions(d);
+    checkChat(load(dir+"chat.tsv"));checkTerms(d,load(dir+"terms.tsv"));checkLearning();checkRevisions(d);
     checkSentencePages();checkLocalSuggestions(d);checkEmbeddedWords();checkLinkedEdits(d);
     check(d.lookup("nihao").at(0).text=="你好","full");
     check(d.lexical("nihao",d.lookup("nihao").front()) && !d.lexical("nihao",{"语燕","ni'hao",5}),

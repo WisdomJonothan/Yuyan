@@ -64,6 +64,7 @@ internal sealed partial class Engine
         this.predictor = predictor;
         _=Collocations.Shared;
         _=Terms.Shared;
+        _=ChatPhrases.Shared;
         learned=new PersonalWords(personalFile);
         learned.Enable(settings.Learn);
         rime.Use(settings.Schema);
@@ -234,6 +235,12 @@ internal sealed partial class Engine
                     Choices.Insert(Math.Min(insert++,Choices.Count),item);
                 }
         }
+        if(!Private && !Partial && !isTool && Cursor==Raw.Length && settings.Scheme==0 &&
+           settings.Completion && settings.Sentence && Source is "" or "整句" or "语境")
+        {
+            Hint=ChatPhrases.Shared.Suggest(Raw,parts,Choices);
+            if(Hint=="" && !complete)Hint=RepairSpelling(parts);
+        }
         HasMore = Choices.Count > PageSize;
     }
 
@@ -325,7 +332,7 @@ internal sealed partial class Engine
         prediction = p;
         if (!Composing && settings.Completion && p.Tail.Length > 0 && p.Score(p.Tail) >= .12 &&
             p.Milliseconds < 3500) Hint = p.Tail;
-        else if (Composing && settings.ContextRank && !Partial && Source.Length == 0)
+        else if (Composing && settings.ContextRank && !Partial && Source.Length == 0 && Hint=="")
         {
             int index = p.Winner(Choices, syllables);
             if (index > 0) Hint = Choices[index].Text;
@@ -339,7 +346,7 @@ internal sealed partial class Engine
     internal void Refine()
     {
         if (predictor==null || !settings.Model || Private || !Composing || Partial || isTool || Editing ||
-            Page!=0 || Highlight!=0 || Cursor!=Raw.Length || Choices.Count==0 ||
+            Page!=0 || Highlight!=0 || Cursor!=Raw.Length || Choices.Count==0 || Hint!="" ||
             Source!="" && Source!="整句" && Source!="语境" || Choices[0].Text.Length!=syllables) return;
         string baseline=Choices[0].Text, code=Raw;
         if (!baseline.All(Prediction.Han)) return;
@@ -604,6 +611,7 @@ internal sealed partial class Engine
                         (Choices,otherOrder)=(otherOrder,Choices);
                         (Source,otherSource)=(otherSource,Source);
                         OriginalOrder=!OriginalOrder;
+                        Hint="";
                         Highlight=0;
                         HasMore=Choices.Count>PageSize;
                     }

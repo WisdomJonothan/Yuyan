@@ -10,7 +10,7 @@ internal sealed class Palette
 {
     internal static readonly (string Id, string Label)[] Skins = {
         ("system","跟随系统"), ("light","浅色"), ("dark","深色"), ("celadon","青瓷"), ("violet","暮紫"),
-        ("peaks","云岫"), ("orbit","星湾")
+        ("peaks","云岫"), ("orbit","星湾"), ("palace","丹阙"), ("pixel","星轨"), ("bamboo","竹笺")
     };
 
     internal readonly Color Surface, Base, Edge, Ink, Subtle, Accent, Hover, Selection, Shade, SelectedInk;
@@ -44,14 +44,24 @@ internal sealed class Palette
         0x82461E,0xE6E9D8,0x276863,0x134041,0xFFF8DD);
     private static readonly Palette Orbit = new(0x171840,0x292958,0x575791,0xF2EFFF,0xC1C8FA,
         0xFFDEA0,0x444379,0xE0D4FF,0xA2BBFF,0x171540);
-    internal bool Illustrated => this==Peaks || this==Orbit;
+    private static readonly Palette Palace = new(0x711F2B,0x4B0D1C,0xBE8456,0xFFF3D6,0xF6CCAD,
+        0xFFD685,0x8C2431,0xFFE4A1,0xF4CC78,0x4F111A);
+    private static readonly Palette Arcade = new(0x171940,0x0C1031,0x6658AE,0xF7F7FF,0xCCC6FF,
+        0x7DF7FA,0x342B73,0x97FAF5,0x66E2EC,0x101739);
+    private static readonly Palette Bamboo = new(0xFFFBEA,0xF5ECD3,0xB9BF9E,0x193F34,0x485D42,
+        0x7D2B1D,0xD4DFC4,0x346F53,0x245C46,0xFFFBE8);
+    internal bool Illustrated => this==Peaks || this==Orbit || this==Palace || this==Arcade || this==Bamboo;
     internal bool Night => this==Orbit;
+    internal bool Vermilion => this==Palace;
+    internal bool Pixels => this==Arcade;
+    internal bool InkWash => this==Bamboo;
+    internal Color Sky => this==Orbit ? Rgb(0x13143C) : this==Peaks ? Rgb(0xFFF8E9) : Surface;
     private static readonly Palette Contrast = new();
 
     internal static Palette Resolve(string skin) => SystemInformation.HighContrast ? Contrast : skin switch
     {
         "light" => Light, "dark" => Dark, "celadon" => Celadon, "violet" => Violet,
-        "peaks" => Peaks, "orbit" => Orbit,
+        "peaks" => Peaks, "orbit" => Orbit, "palace" => Palace, "pixel" => Arcade, "bamboo" => Bamboo,
         _ => SystemPalette()
     };
 

@@ -38,6 +38,11 @@ public final class Decoder {
         // Populated only for paths used in the current chart. These are
         // references to the packaged suggestions, never user-entered strings.
         private String[][] hints;
+        // A separate written-language frequency prior, prepared lazily
+        // for dictionary edges that survive the spelling filters.
+        private double usageBias;
+        private boolean name,prepared;
+        private String roles;
         Word(String s,String p,double w,int n,boolean a) {
             text=s; spelling=p; score=w; used=n; abbreviated=a;
         }
@@ -94,6 +99,30 @@ public final class Decoder {
     private static final int CONTEXT_MIN=11, LONG_DIGITS=24;
     private ByteBuffer language, triples;
     private SentenceModel model;
+    private ByteBuffer usage;
+    private int usageCount;
+    public void loadUsage(ByteBuffer bytes) throws IOException {
+        ByteBuffer b=bytes.slice().order(ByteOrder.LITTLE_ENDIAN);
+        if(b.remaining()<8||b.getInt()!=0x31555959)throw new IOException("Bad word usage header");
+        int size=b.getInt();
+        if(size<=0||b.remaining()!=size*9L)throw new IOException("Bad word usage count");
+        usage=b.slice().asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN);
+        usageCount=size;
+        cache.clear();initials.clear();clearPath();
+    }
+    private int usage(String text) {
+        if(usage==null||text.length()>4)return 0;
+        long key=0;
+        for(int i=0;i<text.length();i++)key=(key<<16)|text.charAt(i);
+        int lo=0,hi=usageCount-1;
+        while(lo<=hi){
+            int m=(lo+hi)>>>1;
+            int cmp=Long.compareUnsigned(usage.getLong(m*8),key);
+            if(cmp==0)return usage.get(usageCount*8+m)&255;
+            if(cmp<0)lo=m+1;else hi=m-1;
+        }
+        return 0;
+    }
     public void loadSentence(ByteBuffer bytes) throws IOException {
         model=new SentenceModel(bytes);
         clearPath();
@@ -101,6 +130,11 @@ public final class Decoder {
     public void loadAssociations(ByteBuffer bytes) throws IOException {
         if(model==null)throw new IOException("Missing sentence model");
         model.loadAssociations(bytes);
+        clearPath();
+    }
+    public void loadGap(ByteBuffer bytes) throws IOException {
+        if(model==null)throw new IOException("Missing sentence model");
+        model.loadGap(bytes);
         clearPath();
     }
     private static ByteBuffer table(ByteBuffer bytes,int stride,int magic)throws IOException{
@@ -252,7 +286,20 @@ public final class Decoder {
         double score=data.getShort(pos)/256.0;
         int n=u(pos+2),p=u(pos+3);
         boolean abbr=ref<0;
-        return new Word(utf(pos+4,n),utf(pos+4+n,p),score-(abbr?6.25:0),used,abbr);
+        Word w=new Word(utf(pos+4,n),utf(pos+4+n,p),score-(abbr?6.25:0),used,abbr);
+        return w;
+    }
+    private void prepare(Word w) {
+        if(!w.prepared&&!w.abbreviated&&usage!=null&&w.text.length()<=4){
+            w.prepared=true;
+            double score=w.score;
+            int u=usage(w.text);
+            // Require support from BOTH lexicons. A rare name should not
+            // displace a common everyday phrase merely because it is tagged.
+            w.name=u>=160&&score>=-7.0;
+            double delta=(u&127)*.125-score-(w.text.length()==1?16:11);
+            w.usageBias=.31*Math.max(-4,Math.min(5,delta));
+        }
     }
     private List<Word> read(int off,int limit) {
         int used=u(off); int at=off+1+used;
@@ -567,28 +614,50 @@ public final class Decoder {
             if(i>=1)score+=.06*Math.log1p(weight(((long)b<<16)|c)/1000.0);
             if(i>=2)score+=.10*Math.log1p(weight(((long)a<<32)|((long)b<<16)|c)/1000.0);
         }
-        return new Word(s,w.spelling,score,w.used,false);
+        Word result=new Word(s,w.spelling,score,w.used,false);
+        result.roles=w.roles;return result;
     }
-    private static final int PRESERVE=7, ALTERNATES=10;
-    // Select the head from a bounded shortlist. Keep each entry's original
-    // evidence for the user's optional syllable-correction pass. The GRU
-    // cannot insert new text or change the spelling that a user locked.
+    private static final int PRESERVE=7, ALTERNATES=18;
+    // Compare alternate segmentations independently of the beam. Use a
+    // cheap bidirectional pass over all heads, then spend recurrent steps
+    // only on the most plausible sentences.
     private void chooseSentence(List<Word> out,boolean nine){
         if(out.size()<2||out.get(0).abbreviated||out.get(0).text.length()<4)return;
         Word original=out.get(0);
-        int limit=Math.min(nine?8:6,out.size());
-        double[] scores=new double[limit];
-        for(int i=0;i<limit;i++){
+        int limit=0;
+        while(limit<out.size()&&!out.get(limit).abbreviated)limit++;
+        int shortlist=Math.min(nine?6:4,limit);
+        int n=model.hasGap()?Math.min(14,limit):shortlist;
+        double[] scores=new double[n];
+        for(int i=0;i<n;i++){
             Word w=out.get(i);
-            if(w.abbreviated)break;
-            double joint=w.score+.35*(model.score(w.text)+w.text.length())+.6*model.association(w.text);
+            String t=w.text;
+            String roles=w.roles!=null?w.roles:t;
+            double joint=w.score+.58*model.association(roles);
+            if(model.hasGap()){
+                joint+=.045*model.gapScore(roles)-.4*t.length();
+                for(int k=0;k<=t.length();k++){
+                    char a=unit(t,k-2),b=unit(t,k-1),c=unit(t,k);
+                    joint+=.36*triple(a,b,c);
+                    if(k>0&&k<t.length())joint-=.11*Math.log1p(weight(((long)b<<16)|c)/1000.0);
+                }
+            }
             int j=i;
             while(j>0&&scores[j-1]<joint){
                 out.set(j,out.get(j-1));scores[j]=scores[j-1];j--;
             }
             out.set(j,w);scores[j]=joint;
         }
-        // The user can override a changed first choice without paging.
+        for(int i=0;i<shortlist;i++){
+            Word w=out.get(i);
+            String roles=w.roles!=null?w.roles:w.text;
+            double joint=scores[i]+.27*(model.score(roles)+roles.length());
+            int j=i;
+            while(j>0&&scores[j-1]<joint){
+                out.set(j,out.get(j-1));scores[j]=scores[j-1];j--;
+            }
+            out.set(j,w);scores[j]=joint;
+        }
         if(out.get(0)!=original){out.remove(original);out.add(1,original);}
     }
     private void recover(String code,List<Word> out,Set<String> distinct) {
@@ -604,9 +673,11 @@ public final class Decoder {
         for(int i=0;i<PRESERVE;i++)seen.add(out.get(i).text);
         double[] prefix=new double[n+2];
         for(int i=0;i<=n;i++)prefix[i+1]=prefix[i]+evidence(unit(text,i-2),unit(text,i-1),unit(text,i));
+        boolean useGap=model!=null&&model.hasGap();
         for(int i=0,start=0;i<n;start+=parts[i++].length()){
             int end=start;
             char a=unit(text,i-2),b=unit(text,i-1);
+            double original=useGap?model.gap(a,b,text.charAt(i),unit(text,i+1),unit(text,i+2)):0;
             for(int count=1;count<=2 && i+count<=n;count++){
                 end+=parts[i+count-1].length();
                 char c=unit(text,i+count),d=unit(text,i+count+1);
@@ -615,11 +686,14 @@ public final class Decoder {
                 for(Word w:exact(code.substring(start,end))){
                     String t=w.text;
                     if(w.abbreviated||t.length()!=count)continue;
-                    if(++rank>14)break;
+                    if(++rank>18)break;
                     char x=t.charAt(0),y=t.charAt(count-1);
-                    if(x==text.charAt(i)||(count==2&&y==text.charAt(i+1)))continue;
+                    if(x==text.charAt(i)&&(count==1||y==text.charAt(i+1)))continue;
                     double score=evidence(a,b,x)+(count==1?evidence(b,x,c):evidence(b,x,y)+evidence(x,y,c))
                             +(c==2?0:evidence(y,c,d))-base-1.4*Math.log(rank)-.4*count;
+                    if(useGap&&rank<=8){
+                        score+=.5*(model.gap(a,b,x,count==1?c:y,count==1?d:c)-original);
+                    }
                     if(extra.size()>=ALTERNATES&&score<extra.get(ALTERNATES-1).score)continue;
                     String value=text.substring(0,i)+t+text.substring(i+count);
                     if(!seen.add(value))continue;
@@ -642,7 +716,26 @@ public final class Decoder {
             distinct.add(w.text);
             pos+=2;
         }
-        if(out.size()>32)out.subList(32,out.size()).clear();
+        // Text alone often cannot identify who a speaker means. Preserve
+        // the opposite personal pronoun across a handful of distinct
+        // phrasings, even when it was pruned near the start.
+        int heads=Math.min(6,out.size()),slot=10;
+        ArrayList<Word> variants=new ArrayList<>();
+        for(int i=0;i<heads;i++){
+            Word base=out.get(i);
+            if(base.abbreviated||base.used!=code.length())continue;
+            int he=base.text.indexOf('他'),she=base.text.indexOf('她');
+            if((he<0)==(she<0)||base.text.contains("其他")||base.text.contains("吉他")
+                    ||base.text.contains("他乡")||base.text.contains("利他"))continue;
+            char from=he>=0?'他':'她',to=he>=0?'她':'他';
+            String alt=base.text.replace(from,to);
+            if(distinct.add(alt))variants.add(new Word(alt,base.spelling,base.score,base.used,false));
+        }
+        for(Word variant:variants){
+            out.add(Math.min(slot,out.size()),variant);
+            slot+=6;
+        }
+        if(out.size()>48)out.subList(48,out.size()).clear();
     }
     private static final String FINAL_PARTICLES="吗吧呢啦呀嘛啊哦呗哇";
     private String pathCode="",pathSyllable="",pathPrevious="";
@@ -658,7 +751,9 @@ public final class Decoder {
         if(prior==null || prior.abbreviated || value.abbreviated ||
                 !prior.spelling.equals(value.spelling))return value;
         double score=Math.max(prior.score,value.score)+Math.log1p(Math.exp(-Math.abs(prior.score-value.score)));
-        return new Word(value.text,value.spelling,score,value.used,false);
+        Word result=new Word(value.text,value.spelling,score,value.used,false);
+        result.roles=value.roles!=null?value.roles:prior.roles;
+        return result;
     }
     private static void keep(List<Word> beam,Word value,int width){
         for(int i=0;i<beam.size();i++){
@@ -748,6 +843,7 @@ public final class Decoder {
                     if(!readings.accepts(start,word))continue;
                     if(start!=0 && word.abbreviated)continue;
                     if(start!=0 && ++seen>(sentence?SENTENCE_WORDS:RIGHT_WORDS))break;
+                    if(sentence)prepare(word);
                     int tried=0;
                     for(Word left:lefts) {
                         // Explore the lexical tail with just two strong prefixes.
@@ -762,12 +858,21 @@ public final class Decoder {
                         if(!word.abbreviated && word.text.length()>=3)score+=longDigits?2.5:1.9;
                         if(start==0)score+=bonus(previous,word.text);
                         score+=transition(left,previous,word.text);
-                        if(sentence&&!word.abbreviated)score+=fluency(left.text,word.text)+phraseFit(left.text,word.text);
+                        if(sentence&&!word.abbreviated){
+                            score+=fluency(left.text,word.text)+phraseFit(left.text,word.text);
+                            score+=word.usageBias;
+                            if(word.name)score+=start==0?5:3;
+                        }
                         if(start>0 && left.abbreviated)score-=4;
                         boolean prune=sentence&&column.size()==width&&score<column.get(width-1).score-2;
                         if(prune&&(end<len||(!correcting&&personal==null&&score<column.get(width-1).score-10)))continue;
                         String spelling=start==0?word.spelling:left.spelling+"'"+word.spelling;
                         Word w=new Word(left.text+word.text,spelling,score,end,word.abbreviated||left.abbreviated);
+                        // Substitute the grammatical role in the semantic
+                        // scorer only. Display, spelling and storage retain
+                        // the literal name and its original keystrokes.
+                        if(sentence&&!w.abbreviated&&(word.name||left.roles!=null))
+                            w.roles=(left.roles==null?left.text:left.roles)+(word.name?"他":word.text);
                         if(!prune)keep(column,w,width);
                         if(end==len){
                             // A sentence-final particle can disambiguate ma/na
@@ -779,7 +884,11 @@ public final class Decoder {
                                 if(sentence&&last>=2)add+=.7*pair(w.text.charAt(last),(char)2)
                                         +triple(w.text.charAt(last-1),w.text.charAt(last),(char)2);
                                 if(correcting)add-=readings.correction.disruption(w.text);
-                                if(add!=0)w=new Word(w.text,spelling,score+add,end,false);
+                                if(add!=0){
+                                    String roles=w.roles;
+                                    w=new Word(w.text,spelling,score+add,end,false);
+                                    w.roles=roles;
+                                }
                                 w=combine(completed.get(w.text),w);
                                 completed.put(w.text,w);
                             }
@@ -811,7 +920,7 @@ public final class Decoder {
         Set<String> distinct=new HashSet<>();
         for(Word w:full){
             if(distinct.add(w.text))out.add(w);
-            if(out.size()==32)break;
+            if(out.size()==(sentence?42:32))break;
         }
         if(longDigits&&!correcting&&syllable.isEmpty()&&personal==null&&!out.isEmpty()
                 &&!out.get(0).abbreviated){
@@ -828,7 +937,7 @@ public final class Decoder {
             if(model!=null&&personal==null)chooseSentence(out,nine);
             recover(code,out,distinct);
         }
-        for(Word w:partial)if(distinct.add(w.text) && out.size()<48)out.add(w);
+        for(Word w:partial)if(distinct.add(w.text) && out.size()<64)out.add(w);
         return out;
     }
 }

@@ -1,10 +1,14 @@
 # 语燕拼音 · iPhone 开发版
 
+## 聊天短句
+
+输入首字母、首音节加后续首字母或未完成全拼，可选择独立的短句建议。试打 lszyaq 或九键 579927。短句提示可关闭，在隐私模式、锁定读音、移动到编码中间或纠错期间隐藏。
+
 提供 iOS 15 及以上的引导应用、系统键盘扩展和离线词库。开发环境为 Windows，已在 Windows 测试 C++17 解码器并校验工程引用和资源。UIKit 部分还未在 Xcode 编译或在 iPhone 上实测。当前提供源码包，尚无签名 IPA 或 TestFlight 版本。
 
 ## 打开工程
 
-- 下载 [0.1.6 源码与词库](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.6/Yuyan-0.1.6-iOS-Source.zip)。解压后，在 Mac 的 Xcode 中打开 `Yuyan-iOS/Yuyan.xcodeproj`。词库已随包提供，无需安装 Ollama、CocoaPods 或 Python。
+- 下载 [0.1.7 源码与词库](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.7/Yuyan-0.1.7-iOS-Source.zip)。解压后，在 Mac 的 Xcode 中打开 `Yuyan-iOS/Yuyan.xcodeproj`。词库已随包提供，无需安装 Ollama、CocoaPods 或 Python。
 - 从 [Git 仓库](https://github.com/WisdomJonothan/Yuyan) 构建时，在仓库根目录用 Python 3.10 以上执行 `python3 scripts/ios.py`，再打开 `mobile/ios/Yuyan.xcodeproj`。首次生成会获取校验过的词典。修改数据后可加 `--rebuild` 重新编译词库，加 `--zip` 制作源码包。
 
 ## 编译、签名和试打
@@ -15,7 +19,7 @@
 4. 点击上方的九键或 26 键切换布局。按 ⌄ 展开候选，长按删除可连续退格。点击「中」切换英文，双击上档键锁定大写。
 5. 在键盘设置里切换隐私模式、联想和高度。词库读入失败时仍可输入英文和数字。系统会在安全输入框或禁用第三方键盘的应用中切回系统键盘。[Apple 键盘扩展说明](https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/CustomKeyboard.html)
 
-0.1.6 可在键盘「设置」里选择跟随系统、浅色、深色、青瓷、暮紫、云岫或星湾。皮肤只存到键盘扩展。九键输入 64426 后依次点 ni 和 hao，可继续打 62。点 ↶ 撤销最后一个音节，点输入串回到末尾。26 键也能分词。输入过程中滑动空格或点拼音条里的左右箭头可以移动拼音光标。长按删除键删到待选拼音开头会停下。没有待选拼音时滑动空格移动正文光标。安卓的 TSV 快捷短语交换暂未移植到 iOS。
+0.1.7 可在键盘「设置」里选择跟随系统、浅色、深色、青瓷、暮紫、云岫、星湾、丹阙、星轨或竹笺。皮肤只存到键盘扩展。九键输入 64426 后依次点 ni 和 hao，可继续打 62。点 ↶ 撤销最后一个音节，点输入串回到末尾。26 键也能分词。输入过程中滑动空格或点拼音条里的左右箭头可以移动拼音光标。长按删除键删到待选拼音开头会停下。没有待选拼音时滑动空格移动正文光标。安卓的 TSV 快捷短语交换暂未移植到 iOS。
 
 ## 在句中记词和修改多处
 
@@ -50,3 +54,7 @@ out/ios-decoder mobile/ios/Resources tests/typing.tsv tests/holdout.tsv
 真机验证应覆盖竖屏、横屏、应用切换、低内存恢复、第三方键盘禁用场景、连续删除和联想开关。可通过系统的键盘列表移除语燕或卸载引导应用。
 
 来源、许可和致谢见应用内「开源许可与致谢」、源码包的 `Resources/NOTICE.txt` 和 `Resources/LICENSE.txt`。[Apple 开发与签名指南](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices)
+
+## 选一套新皮肤
+
+在「皮肤」面板里切换「丹阙」「星轨」「竹笺」。丹阙配朱砂红和金色山水，星轨有像素燕子与夜空，竹笺用浅纸色和青竹。九键和 26 键可以共用同一个主题。切换外观不会改变词库和个人学习选项。

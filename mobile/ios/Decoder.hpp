@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -22,16 +23,21 @@ struct Candidate {
     size_t used = 0;
     double score = 0;
     bool shortCode = false;
+    mutable bool properName = false, prepared = false;
+    mutable double usageBias = 0;
+    // Only the model sees names replaced by a pronoun. Text and spelling
+    // remain the actual candidate throughout search, editing and selection.
+    Text roles = {};
 };
 
 class Decoder {
-    View data, pairs, language, triples;
+    View data, pairs, language, triples, usageTable;
     SentenceModel sentenceModel;
     static constexpr size_t tableStart=8+65537*4,contextMin=11,longNineMin=24;
     static constexpr double pairScale=.7;
     size_t size, pool;
     std::array<size_t,128> firstKey{},pastKey{};
-    std::vector<Text> sounds;
+    std::vector<Text> sounds,soundCodes;
     std::unordered_map<View,View> predictions, follow, symbols;
     std::unordered_map<Text,Text> recent;
     std::unordered_map<Text,std::vector<Candidate>> cache;
@@ -59,9 +65,10 @@ class Decoder {
     static void retain(Column &beam,Candidate path,size_t width) {
         auto found=std::find_if(beam.begin(),beam.end(),[&](const Candidate &w){ return w.text==path.text; });
         if(found!=beam.end()) {
-            if(!found->shortCode && !path.shortCode && found->spelling==path.spelling)
+            if(!found->shortCode && !path.shortCode && found->spelling==path.spelling){
                 path.score=combine(found->score,path.score);
-            else if(found->score>=path.score)return;
+                if(path.roles.empty())path.roles=std::move(found->roles);
+            }else if(found->score>=path.score)return;
             beam.erase(found);
         }
         auto pos=std::upper_bound(beam.begin(),beam.end(),path,better);
@@ -120,6 +127,19 @@ class Decoder {
         }
         return lower(key,firstKey[first],pastKey[first]-1);
     }
+    unsigned usage(View text) const {
+        uint64_t key=0;
+        for(size_t i=0;i<text.size();i+=3)key=(key<<16)|hanAt(text,i);
+        const size_t count=usageTable.size()/9;
+        size_t lo=0,hi=count;
+        while(lo<hi){
+            size_t mid=(lo+hi)/2;
+            uint64_t item=read(usageTable,mid*8,8);
+            if(item==key)return uint8_t(usageTable[count*8+mid]);
+            if(item<key)lo=mid+1;else hi=mid;
+        }
+        return 0;
+    }
     Candidate unpack(uint32_t ref, size_t used) const {
         size_t at=pool+(ref&0x7fffffff);
         bool initial=ref>>31;
@@ -127,6 +147,17 @@ class Decoder {
         size_t n=read(data,at+2,1), p=read(data,at+3,1);
         if(!n || n%3 || !p || at+4+n+p>data.size()) throw std::runtime_error("Invalid YYM entry");
         return {Text(data.substr(at+4,n)), Text(data.substr(at+4+n,p)), used, score, initial};
+    }
+    // Search the usage table once per cached dictionary entry, only
+    // when it survives spelling checks and can contribute to a sentence.
+    void prepare(const Candidate &w) const {
+        if(!w.prepared && !w.shortCode && !usageTable.empty() && w.text.size()<=12){
+            w.prepared=true;
+            unsigned u=usage(w.text);
+            w.properName=u>=160 && w.score>=-7.;
+            double delta=(u&127)*.125-w.score-(w.text.size()==3?16:11);
+            w.usageBias=.31*std::clamp(delta,-4.,5.);
+        }
     }
     const std::vector<Candidate> &exact(View key) {
         Text owned(key);
@@ -269,27 +300,51 @@ class Decoder {
     // score for manual edits and keeping the former first choice in reach.
     void chooseSentence(Column &out,bool nine){
         if(out.size()<2 || out[0].shortCode || out[0].text.size()<12)return;
-        std::array<double,8> scores{};
-        size_t original=0;
-        for(size_t i=0;i<std::min<size_t>(nine?8:6,out.size());++i){
-            if(out[i].shortCode)break;
+        Text original=out[0].text;
+        size_t limit=0;
+        while(limit<out.size() && !out[limit].shortCode)++limit;
+        size_t shortlist=std::min<size_t>(nine?6:4,limit);
+        size_t n=sentenceModel.hasGap()?std::min<size_t>(14,limit):shortlist;
+        std::array<double,14> scores{};
+        auto insert=[&](size_t i,double joint){
             Candidate w=std::move(out[i]);
-            double joint=w.score+.35*(sentenceModel.score(w.text)+w.text.size()/3)
-                         +.6*sentenceModel.association(w.text);
             size_t j=i;
             while(j && scores[j-1]<joint){
                 out[j]=std::move(out[j-1]);scores[j]=scores[j-1];--j;
             }
-            if(i && j<=original)++original;
             out[j]=std::move(w);scores[j]=joint;
+        };
+        // Examine both neighbours before spending recurrent steps on the
+        // shorter list. Use stable ties throughout, stopping at abbreviations.
+        for(size_t i=0;i<n;++i){
+            const auto &text=out[i].text;
+            const auto &roles=out[i].roles.empty()?text:out[i].roles;
+            double joint=out[i].score+.58*sentenceModel.association(roles);
+            if(sentenceModel.hasGap()){
+                int count=int(text.size()/3);
+                joint+=.045*sentenceModel.gapScore(roles)-.4*count;
+                for(int k=0;k<=count;++k){
+                    auto a=unit(text,k-2),b=unit(text,k-1),c=unit(text,k);
+                    joint+=.36*triple(a,b,c);
+                    if(k>0 && k<count)joint-=.11*std::log1p(frequency((uint64_t(b)<<16)|c)/1000.);
+                }
+            }
+            insert(i,joint);
         }
-        if(original>1)std::rotate(out.begin()+1,out.begin()+original,out.begin()+original+1);
+        for(size_t i=0;i<shortlist;++i){
+            const auto &roles=out[i].roles.empty()?out[i].text:out[i].roles;
+            insert(i,scores[i]+.27*(sentenceModel.score(roles)+roles.size()/3));
+        }
+        if(out.front().text!=original){
+            auto old=std::find_if(out.begin()+1,out.end(),[&](const auto &w){return w.text==original;});
+            if(old!=out.end())std::rotate(out.begin()+1,old,old+1);
+        }
     }
     // Revisit one or two syllables of the leading sentence using both
     // neighbours. A replacement changes only its own and the next two
     // transitions. Key offsets exclude apostrophes in the spelling.
     void recover(View code,Column &out,std::unordered_set<Text> &unique) {
-        constexpr size_t preserve=7,alternates=10;
+        constexpr size_t preserve=7,alternates=18;
         if(out.size()<preserve)return;
         const auto &best=out.front();
         const Text &text=best.text;
@@ -311,6 +366,7 @@ class Decoder {
         extra.reserve(alternates+1);
         for(int i=0;i<n;++i){
             auto a=unit(text,i-2),b=unit(text,i-1);
+            double oldGap=sentenceModel.gap(a,b,unit(text,i),unit(text,i+1),unit(text,i+2));
             for(int count=1;count<=2 && i+count<=n;++count){
                 size_t start=offsets[i],end=offsets[i+count];
                 auto c=unit(text,i+count),d=unit(text,i+count+1);
@@ -318,11 +374,13 @@ class Decoder {
                 int rank=0;
                 for(const auto &w:exact(code.substr(start,end-start))){
                     if(w.shortCode || w.text.size()!=3*size_t(count))continue;
-                    if(++rank>14)break;
+                    if(++rank>18)break;
                     auto x=hanAt(w.text,0),y=hanAt(w.text,w.text.size()-3);
-                    if(x==unit(text,i) || (count==2 && y==unit(text,i+1)))continue;
+                    if(x==unit(text,i) && (count==1 || y==unit(text,i+1)))continue;
                     double score=evidence(a,b,x)+(count==1?evidence(b,x,c):evidence(b,x,y)+evidence(x,y,c))
                                  +(c==2?0:evidence(y,c,d))-base-1.4*std::log(rank)-.4*count;
+                    if(rank<=8 && sentenceModel.hasGap())
+                        score+=.5*(sentenceModel.gap(a,b,x,count==1?c:y,count==1?d:c)-oldGap);
                     if(extra.size()>=alternates && score<extra.back().score)continue;
                     Text value=text;
                     value.replace(3*i,3*count,w.text);
@@ -346,7 +404,26 @@ class Decoder {
             out.insert(out.begin()+pos,std::move(w));
             pos+=2;
         }
-        if(out.size()>32)out.resize(32);
+        // Pinyin cannot distinguish 他 and 她. Offer the other reading
+        // without touching the head, or rewriting mixed pronoun sentences.
+        Column variants;
+        for(size_t i=0;i<std::min<size_t>(6,out.size());++i){
+            const auto &base=out[i];
+            if(base.shortCode || base.used!=code.size())continue;
+            bool he=base.text.find("他")!=Text::npos,she=base.text.find("她")!=Text::npos;
+            if(he==she || base.text.find("其他")!=Text::npos || base.text.find("吉他")!=Text::npos ||
+               base.text.find("他乡")!=Text::npos || base.text.find("利他")!=Text::npos)continue;
+            Text alt=base.text;
+            for(size_t j=0;j<alt.size();j+=3)
+                if(alt.compare(j,3,he?"他":"她")==0)alt.replace(j,3,he?"她":"他");
+            if(unique.insert(alt).second)variants.push_back({std::move(alt),base.spelling,base.used,base.score,false});
+        }
+        size_t slot=10;
+        for(auto &variant:variants){
+            out.insert(out.begin()+std::min(slot,out.size()),std::move(variant));
+            slot+=6;
+        }
+        if(out.size()>48)out.resize(48);
     }
     double join(View previous,View word) const {
         if(previous.empty() || word.size()>6) return 0;
@@ -356,18 +433,36 @@ class Decoder {
         }
         return 0;
     }
+    // Reuse parsed predictions while scoring neighbouring paths. All
+    // retained views refer to the shipped table, never to a user's draft.
+    struct Prediction { View token;double score; };
+    struct PredictionList {
+        View context;
+        std::vector<Prediction> words;
+    };
+    mutable std::vector<PredictionList> predictionCache;
     double transition(View previous,View word) const {
+        if(previous.empty())return 0;
+        if(predictionCache.empty())predictionCache.resize(512);
         for(size_t n=std::min(previous.size()/3,size_t(4));n>0;--n) {
-            auto hit=predictions.find(tail(previous,n));
-            if(hit==predictions.end()) continue;
-            auto items=hit->second;
-            while(!items.empty()) {
-                auto item=field(items);
-                auto token=field(item,'=');
-                size_t len=std::min(word.size(),token.size());
-                if(len && word.substr(0,len)==token.substr(0,len)) {
-                    return std::log1p(number(item)/12.)*(n==1?.75:1.50)*(token.size()==word.size()?1.:.7);
+            auto key=tail(previous,n);
+            auto hit=predictions.find(key);
+            if(hit==predictions.end())continue;
+            auto &list=predictionCache[std::hash<View>{}(key)%predictionCache.size()];
+            if(list.context!=key){
+                list.context=hit->first;
+                list.words.clear();
+                auto items=hit->second;
+                while(!items.empty()) {
+                    auto item=field(items);
+                    auto token=field(item,'=');
+                    list.words.push_back({token,std::log1p(number(item)/12.)*(n==1?.75:1.50)});
                 }
+            }
+            for(const auto &p:list.words){
+                size_t len=std::min(word.size(),p.token.size());
+                if(len && !std::memcmp(p.token.data(),word.data(),len))
+                    return p.score*(p.token.size()==word.size()?1.:.7);
             }
         }
         return 0;
@@ -416,7 +511,7 @@ public:
             throw std::runtime_error("Invalid mobile dictionary");
         while(!syllables.empty()) {
             auto s=next(syllables);
-            if(!s.empty()) sounds.emplace_back(s);
+            if(!s.empty()){sounds.emplace_back(s);soundCodes.push_back(digits(s));}
         }
         parse(links,follow);parse(scores,predictions);parse(extras,symbols);
     }
@@ -425,6 +520,13 @@ public:
     void loadTriples(View bytes){triples=table(bytes,"YYT1",5);tripleScores.clear();clearPath();}
     void loadSentence(View bytes){sentenceModel.load(bytes);clearPath();}
     void loadAssociation(View bytes){sentenceModel.loadAssociation(bytes);clearPath();}
+    void loadGap(View bytes){sentenceModel.loadGap(bytes);clearPath();}
+    void loadUsage(View bytes){
+        if(bytes.size()<8 || bytes.substr(0,4)!="YYU1" || bytes.size()==8 ||
+           8+9*read(bytes,4,4)!=bytes.size())throw std::runtime_error("Invalid word usage table");
+        usageTable=bytes.substr(8);
+        cache.clear();clearPath();
+    }
     static Text digits(View code) {
         Text r;
         for(auto c:code) if(c>='a' && c<='z') r+="22233344455566677778889999"[c-'a'];
@@ -472,15 +574,16 @@ public:
     void clearPath() { sentenceModel.reset();chart.clear();pathCode.clear();pathFilter.clear();pathContext.clear(); }
     void forget() { recent.clear();releaseCache(); }
     void releaseCache() {
-        cache.clear();pairScores.clear();tripleScores.clear();joinCounts.clear();
+        cache.clear();predictionCache.clear();pairScores.clear();tripleScores.clear();joinCounts.clear();
         sentenceModel.forget();clearPath();
     }
     std::vector<Text> tones(View code) {
         std::vector<std::pair<double,Text>> ranked;
         if(code.empty())return {};
         const bool nine=code.front()>='2' && code.front()<='9';
-        for(auto &py:sounds) {
-            if(!prefix(code,nine?digits(py):py))continue;
+        for(size_t i=0;i<sounds.size();++i){
+            const auto &py=sounds[i];
+            if(!prefix(code,nine?soundCodes[i]:py))continue;
             auto &items=exact(py);
             for(const auto &w:items)if(!w.shortCode && w.spelling==py) {
                 ranked.emplace_back(w.score+.45*py.size(),py);
@@ -564,6 +667,7 @@ public:
                     if(!locks.accepts(word,start))continue;
                     if(start && word.shortCode)continue;
                     if(start && ++seen>(sentence?12:6))break;
+                    if(sentence)prepare(word);
                     int tried=0;
                     for(const auto &left:chart[start]){
                         if(seen>6 && ++tried>2)break;
@@ -574,8 +678,11 @@ public:
                         if(!word.shortCode && word.text.size()>=9)score+=longNine?2.5:1.9;
                         if(!start)score+=join(context,word.text);
                         score+=transition(start?View(left.text):context,word.text);
-                        if(sentence && !word.shortCode)
+                        if(sentence && !word.shortCode){
                             score+=fluency(left.text,word.text)+phraseFit(left.text,word.text);
+                            score+=word.usageBias;
+                            if(word.properName)score+=start?3.:5.;
+                        }
                         if(start && left.shortCode)score-=4;
                         // The last column becomes an interior column on the
                         // next keypress. Keep a wider shortlist for terminal
@@ -584,6 +691,10 @@ public:
                         if(prune && (end<len || (keep==recent.end() && score<column.back().score-10)))continue;
                         Candidate path{left.text+word.text,start?left.spelling+"'"+word.spelling:word.spelling,
                                        end,score,left.shortCode||word.shortCode};
+                        if(sentence && !path.shortCode && (word.properName || !left.roles.empty())){
+                            path.roles=left.roles.empty()?left.text:left.roles;
+                            if(word.properName)path.roles+="他";else path.roles+=word.text;
+                        }
                         if(end!=len){retain(column,std::move(path),width);continue;}
                         if(!prune)retain(column,path,width);
                         // These are preferences for the current endpoint
@@ -602,18 +713,21 @@ public:
         }
         // Merge terminal segmentations independently from the chart so
         // endpoint-only bonuses do not affect the next keystroke.
-        std::unordered_map<Text,double> totals;
+        std::unordered_map<Text,const Candidate *> totals;
         totals.reserve(full.size());
         for(auto &w:full)if(!w.shortCode){
-            auto entry=totals.emplace(w.text+w.spelling,w.score);
+            auto entry=totals.emplace(w.text+w.spelling,&w);
             if(!entry.second){
-                w.score=combine(entry.first->second,w.score);
-                entry.first->second=w.score;
+                auto prior=entry.first->second;
+                w.score=combine(prior->score,w.score);
+                if(w.roles.empty())w.roles=prior->roles;
+                entry.first->second=&w;
             }
         }
         if(len<=5 && filter.empty() && (full.empty() || len==1 || (!nine && full.front().shortCode))) {
-            for(auto &py:sounds) {
-                if(!prefix(nine?digits(py):py,code))continue;
+            for(size_t i=0;i<sounds.size();++i){
+                const auto &py=sounds[i];
+                if(!prefix(nine?soundCodes[i]:py,code))continue;
                 unsigned n=0;
                 for(const auto &w:exact(py)) {
                     if(w.shortCode || w.text.size()!=3)continue;
@@ -646,7 +760,7 @@ public:
         std::vector<Candidate> result;
         for(auto &w:full){
             if(unique.insert(w.text).second)result.push_back(std::move(w));
-            if(result.size()==32)break;
+            if(result.size()==(sentence?42:32))break;
         }
         if(longNine && filter.empty() && (!personal || keep==recent.end())){
             auto end=result.begin();
@@ -666,7 +780,7 @@ public:
                 result.insert(result.begin()+i++,Candidate{Text(s),Text(code),len,0,false});
             }
         }
-        for(auto &w:partial)if(result.size()<48 && unique.insert(w.text).second)result.push_back(w);
+        for(auto &w:partial)if(result.size()<64 && unique.insert(w.text).second)result.push_back(w);
         if(!personal){clearPath();sentenceModel.forget();}
         return result;
     }

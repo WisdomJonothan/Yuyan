@@ -46,6 +46,10 @@ public final class Coverage {
         if(Files.isRegularFile(Paths.get(tables+"sentence.bin"))){
             Decoder.class.getMethod("loadSentence",java.nio.ByteBuffer.class).invoke(d,CompareModel.map(tables+"sentence.bin"));
             Decoder.class.getMethod("loadAssociations",java.nio.ByteBuffer.class).invoke(d,CompareModel.map(tables+"association.bin"));
+            if(Files.isRegularFile(Paths.get(tables+"gap.bin")))
+                Decoder.class.getMethod("loadGap",java.nio.ByteBuffer.class).invoke(d,CompareModel.map(tables+"gap.bin"));
+            if(Files.isRegularFile(Paths.get(tables+"usage.bin")))
+                Decoder.class.getMethod("loadUsage",java.nio.ByteBuffer.class).invoke(d,CompareModel.map(tables+"usage.bin"));
         }
         int cap=Integer.getInteger("limit",6);
         for(String file:args){

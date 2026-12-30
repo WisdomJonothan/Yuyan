@@ -28,6 +28,62 @@ internal static class Checks
 
     private static Keys Key(char c) => c == '\'' ? Keys.OemQuotes : Keys.A + (c - 'a');
 
+    private static void PalaceChecks(bool required)
+    {
+        // Only synthetic pictures in a fresh temporary directory. Neither
+        // the app's settings nor any personal wallpaper participates.
+        bool bundled=PalaceArtwork.Get()!=null;
+        if(required)Check(bundled,"missing or unreadable Yuyan.Palace.jpg");
+        string folder=Path.Combine(Path.GetTempPath(),"YuyanSkin-"+Guid.NewGuid().ToString("N"));
+        string path=Path.Combine(folder,"palace.jpg");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            using(var sample=new Bitmap(80,52))
+            {
+                using(var g=Graphics.FromImage(sample))g.Clear(Color.FromArgb(30,170,60));
+                sample.Save(path,System.Drawing.Imaging.ImageFormat.Jpeg);
+            }
+            PalaceArtwork.Configure(folder);
+            var picture=PalaceArtwork.Get();
+            Check(picture?.Width==80 && picture.GetPixel(16,12).G>160,"private image precedence");
+            File.WriteAllBytes(path,new byte[]{255,216,0,0,0,0});
+            Check(ReferenceEquals(picture,PalaceArtwork.Get()),"same theme reuses the unlocked image");
+            PalaceArtwork.Reload();
+            Check((PalaceArtwork.Get()!=null)==bundled && PalaceArtwork.Get()?.Width!=80,
+                "recover from a broken personal image");
+        }
+        finally
+        {
+            PalaceArtwork.Configure(null);
+            File.Delete(path);
+            Directory.Delete(folder);
+        }
+        Console.WriteLine("Embedded and optional local artwork checks passed.");
+    }
+
+    private static void PaintTimings()
+    {
+        using var popup=new CandidateWindow();
+        foreach(string id in new[]{"light","palace","pixel","bamboo"})
+        {
+            var opts=new Options { CandidateSkin=id,CandidateSize=19 };
+            var frame=new Frame(opts,new[]{"你好","拟好","你","呢","尼"});
+            var area=new Rectangle(0,0,1600,900);
+            popup.Size=popup.LayoutPopup(frame,area,1.5f).Size;
+            using var bmp=new Bitmap(popup.Width,popup.Height);
+            var values=new List<double>();
+            for(int i=0;i<90;i++)
+            {
+                long start=Stopwatch.GetTimestamp();
+                popup.LayoutPopup(frame,area,1.5f);
+                popup.DrawToBitmap(bmp,popup.ClientRectangle);
+                if(i>=10)values.Add((Stopwatch.GetTimestamp()-start)*1000.0/Stopwatch.Frequency);
+            }
+            Console.WriteLine($"Popup {id} warm layout+paint ms p50={Percentile(values,.5):F3} p95={Percentile(values,.95):F3}");
+        }
+    }
+
     private static void Popup(Engine engine, Options options)
     {
         var json=new JavaScriptSerializer();
@@ -69,11 +125,19 @@ internal static class Checks
             var narrow=new Rectangle(-320,0,320,600);
             var top=new Rectangle(-320,4,1,20);
             engine.SetCode("woxiangqubeijing");
+            engine.DismissHint();
             var wrapped=popup.LayoutPopup(new Frame(engine,options,top),narrow,scale);
             Check(wrapped.Top>top.Bottom && narrow.Contains(wrapped) &&
                 (vertical ? wrapped.Height==r.Height : wrapped.Height>r.Height),"wrap on narrow desktop");
             var toast=popup.LayoutPopup(new Frame(engine,options,top,"中"),narrow,scale);
             Check(toast.Height<r.Height && popup.Hit(new Point(x,x))==-99,"toast is not selectable");
+            if(ChatPhrases.Shared.Count>0)
+            {
+                engine.SetCode("xie");
+                var hint=popup.LayoutPopup(new Frame(engine,options,edge),desktop,scale);
+                Check(desktop.Contains(hint) && popup.Hit(new Point(x,hint.Height-x))==-1,
+                    "offline Tab row is clickable");
+            }
             tests++;
         }
         engine.Reset(); options.CandidateSkin="system"; options.CandidateSize=16; options.Vertical=false;
@@ -453,6 +517,52 @@ internal static class Checks
         Console.WriteLine("Multiple corrections, undo and in-sentence preferences passed.");
     }
 
+    private static void ChatChecks(Rime rime)
+    {
+        var opts=new Options { Remember=false,Model=false };
+        var engine=new Engine(rime,opts,null);
+        engine.SetCode("xie");
+        var numbered=engine.Choices.Select(c=>c.Text).ToArray();
+        Check(engine.Hint=="谢谢你" && engine.Handle(Keys.Space).Text==numbered[0],
+            "offline hint does not take space");
+        engine.SetCode("xie");
+        Check(engine.Handle(Keys.Tab).Text=="谢谢你" && !engine.Composing,"accept an early prefix");
+        engine.SetCode("mtj");
+        Check(engine.Hint=="明天见" && engine.Click(-1).Text=="明天见","click initials hint");
+        engine.SetCode("xiexinei");
+        Check(engine.Hint=="谢谢你" && engine.Raw=="xiexinei","swap at a syllable boundary");
+        engine.Handle(Keys.Escape);
+        Check(engine.Hint=="" && !engine.Composing,"cancel spelling hint");
+        engine.SetCode("womasahngdao");
+        Check(engine.Hint=="我马上到" && engine.Handle(Keys.Tab).Text=="我马上到",
+            "repair adjacent letters outside chat list");
+        engine.SetCode("xie");
+        engine.Handle(Keys.PageDown);
+        Check(engine.Hint=="","no hint on next page");
+        engine.Handle(Keys.PageUp);
+        Check(engine.Hint=="谢谢你","return to hint");
+        engine.Handle(Keys.Z);
+        Check(engine.Raw=="xiez" && engine.Hint!="谢谢你","continue typing normally");
+        opts.Completion=false;engine.SetCode("xie");
+        Check(engine.Hint=="" && numbered.SequenceEqual(engine.Choices.Select(c=>c.Text)),
+            "turn hints off without changing any numbers");
+        opts.Completion=true;
+        opts.Phrases["xie"]="快捷优先";engine.SetCode("xie");
+        Check(engine.Hint=="" && engine.Handle(Keys.Space).Text=="快捷优先","shortcut over hint");
+        opts.Phrases.Clear();
+        engine.SetPrivate(true);
+        foreach(string raw in new[]{"xie","mtj","xiexinei","womasahngdao"})
+        {
+            engine.SetCode(raw);
+            Check(engine.Hint=="","private without completion or repair");
+        }
+        engine.SetPrivate(false);
+        opts.Scheme=3;engine.Reload();engine.SetCode("xie");
+        Check(engine.Hint=="","no full-spelling hints in double pinyin");
+        opts.Scheme=0;engine.Reload();
+        Console.WriteLine($"Offline chat, initials and spelling repair passed ({ChatPhrases.Shared.Count} spellings).");
+    }
+
     private static void Fuzz(Engine engine)
     {
         var rnd = new Random(123);
@@ -589,6 +699,8 @@ internal static class Checks
             if(args.Contains("--require-model"))
                 Check(SentenceModel.Shared!=null && SentenceModel.Shared.HasAssociations,
                     "missing embedded data/sentence.bin or data/association.bin");
+            if(args.Contains("--require-chat"))
+                Check(ChatPhrases.Shared.Count>0,"missing embedded data/chat.tsv");
             if(SentenceModel.Shared!=null)
             {
                 var scorer=new SentenceModel.Scorer(SentenceModel.Shared);
@@ -605,10 +717,13 @@ internal static class Checks
             var options = new Options();
             using var rime = new Rime(Path.Combine(Path.GetTempPath(), "YuyanChecks"));
             var engine = new Engine(rime, options, null);
+            PalaceChecks(args.Contains("--require-palace"));
             Popup(engine, options);
+            if(args.Contains("--paint"))PaintTimings();
             Unit(engine, options);
             WordChecks(rime);
             MultiChecks(rime);
+            if(ChatPhrases.Shared.Count>0)ChatChecks(rime);
             options.Remember = false;
             Basic(engine,"typing");Basic(engine,"holdout");
             if(args.Contains("--external"))Basic(engine,"tatoeba");

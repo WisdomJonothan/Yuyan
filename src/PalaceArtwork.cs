@@ -1,0 +1,91 @@
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+namespace Yuyan;
+
+// The settings page and the popup have separate drawing threads. Each owns
+// one decoded image and reads the file only when a new theme is requested.
+internal static class PalaceArtwork
+{
+    private static string directory;
+    private static int revision=1;
+    [ThreadStatic] private static int seen;
+    [ThreadStatic] private static Bitmap decoded;
+    [ThreadStatic] private static bool custom;
+
+    internal static void Configure(string home)
+    {
+        directory=home;
+        Reload();
+    }
+    internal static void Reload()=>Interlocked.Increment(ref revision);
+
+    private static Bitmap Read(Func<Stream> open)
+    {
+        try
+        {
+            using var stream=open();
+            if(stream==null || stream.Length<4 || stream.Length>16*1024*1024 ||
+               stream.ReadByte()!=255 || stream.ReadByte()!=216)return null;
+            stream.Position=0;
+            using var source=Image.FromStream(stream,true,false);
+            if(source.RawFormat.Guid!=ImageFormat.Jpeg.Guid || source.Width<32 || source.Height<32 ||
+               (long)source.Width*source.Height>24000000)return null;
+            double k=Math.Min(1,1440.0/Math.Max(source.Width,source.Height));
+            var copy=new Bitmap(Math.Max(1,(int)(source.Width*k)),Math.Max(1,(int)(source.Height*k)),
+                PixelFormat.Format32bppPArgb);
+            try
+            {
+                using var g=Graphics.FromImage(copy);
+                g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+                g.DrawImage(source,new Rectangle(0,0,copy.Width,copy.Height));
+                return copy;
+            }
+            catch { copy.Dispose();throw; }
+        }
+        catch(Exception ex) when(ex is IOException || ex is UnauthorizedAccessException ||
+            ex is ArgumentException || ex is OutOfMemoryException || ex is ExternalException)
+        { return null; }
+    }
+
+    internal static Bitmap Get()
+    {
+        int current=Volatile.Read(ref revision);
+        if(seen==current)return decoded;
+        decoded?.Dispose();
+        decoded=directory==null ? null : Read(()=>new FileStream(Path.Combine(directory,"palace.jpg"),
+            FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete));
+        custom=decoded!=null;
+        decoded??=Read(()=>typeof(PalaceArtwork).Assembly.GetManifestResourceStream("Yuyan.Palace.jpg"));
+        seen=current;
+        return decoded;
+    }
+
+    internal static void Cover(Graphics g,Bitmap art,int w,int h,bool dim)
+    {
+        float ratio=Math.Max((float)w/art.Width,(float)h/art.Height);
+        float sw=w/ratio,sh=h/ratio;
+        // Keep the public painting's moon and swallows in a wide, shallow
+        // band. A personal picture uses its centre, independent of content.
+        float anchorX=custom ? .5f : .93f,anchorY=custom ? .5f : .16f;
+        // The candidate strip can change width with every keystroke.
+        if(dim)
+        {
+            g.CompositingMode=CompositingMode.SourceCopy;
+            g.InterpolationMode=InterpolationMode.NearestNeighbor;
+            g.PixelOffsetMode=PixelOffsetMode.Half;
+        }
+        g.DrawImage(art,new Rectangle(0,0,w,h),(art.Width-sw)*anchorX,(art.Height-sh)*anchorY,
+            sw,sh,GraphicsUnit.Pixel);
+        if(!dim)return;
+        g.CompositingMode=CompositingMode.SourceOver;
+        using var shade=new LinearGradientBrush(new Point(0,-1),new Point(0,h+1),
+            Color.FromArgb(156,46,5,15),Color.FromArgb(191,49,6,14));
+        g.FillRectangle(shade,0,0,w,h);
+    }
+}

@@ -42,6 +42,12 @@ try {
             }
         }
         $options += "/resource:data\terms.tsv,Yuyan.Terms.tsv"
+        if (Test-Path -LiteralPath "assets\palace.jpg") {
+            $options += "/resource:assets\palace.jpg,Yuyan.Palace.jpg"
+        }
+        if (Test-Path -LiteralPath "data\chat.tsv") {
+            $options += "/resource:data\chat.tsv,Yuyan.Chat.tsv"
+        }
         $options += "/resource:data\pairs.bin,Yuyan.Pairs.bin"
         $options += "/resource:data\triples.bin,Yuyan.Triples.bin"
     }

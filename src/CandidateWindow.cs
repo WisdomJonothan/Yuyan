@@ -16,6 +16,10 @@ internal sealed class CandidateWindow : Form
     private string title = "", hint = "", tag = "";
     private int active, over = -99, header, controls, tagWidth;
     private Rectangle illustration;
+    private Bitmap ornament;
+    private Bitmap wallpaper,source;
+    private Palette painted;
+    private bool bottom;
     private Rectangle orderSwitch;
     private float scale = 1;
     private Font textFont, smallFont, titleFont;
@@ -280,12 +284,44 @@ internal sealed class CandidateWindow : Form
         var g=e.Graphics;
         g.SmoothingMode=SmoothingMode.AntiAlias;
         Panel(g,new Rectangle(0,0,Width-1,Height-1),9,palette.Surface,palette.Base,palette.Edge);
+        var photo=palette.Vermilion ? PalaceArtwork.Get() : null;
+        if(photo!=null)
+        {
+            if(wallpaper==null || wallpaper.Size!=Size || source!=photo)
+            {
+                wallpaper?.Dispose();
+                wallpaper=new Bitmap(Width,Height,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                using var layer=Graphics.FromImage(wallpaper);
+                PalaceArtwork.Cover(layer,photo,Width,Height,true);
+                source=photo;
+            }
+            var state=g.Save();
+            using var path=Style.Round(new Rectangle(1,1,Width-2,Height-2),D(9));
+            g.SetClip(path,CombineMode.Intersect);
+            g.DrawImageUnscaled(wallpaper,0,0);
+            g.Restore(state);
+        }
         if (Toast)
         {
             TextRenderer.DrawText(g,title,textFont,ClientRectangle,palette.Accent,Center);
             return;
         }
-        if (!illustration.IsEmpty) Scenery.Draw(g,illustration,palette);
+        if (!illustration.IsEmpty && photo==null)
+        {
+            // Cache a single text-free drawing for this size and palette.
+            // Moving it with the preedit or hovering does not repaint the art.
+            bool lower=illustration.Y>=header;
+            if(ornament==null || ornament.Size!=illustration.Size || painted!=palette || lower!=bottom)
+            {
+                ornament?.Dispose();
+                ornament=new Bitmap(illustration.Width,illustration.Height,
+                    System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                using var brush=Graphics.FromImage(ornament);
+                Scenery.Draw(brush,new Rectangle(Point.Empty,illustration.Size),palette,lower:lower);
+                painted=palette;bottom=lower;
+            }
+            g.DrawImageUnscaled(ornament,illustration.Location);
+        }
         if (options.Composing) Heading(g);
         foreach (var cell in cells)
         {
@@ -293,7 +329,7 @@ internal sealed class CandidateWindow : Form
             var r=cell.Area;
             bool selected=cell.Index==active;
             if (selected)
-                Panel(g,r,6,palette.Selection,palette.Shade,palette.Shade);
+                Panel(g,r,palette.Pixels ? 2 : 6,palette.Selection,palette.Shade,palette.Shade);
             else if (cell.Index==over) Style.Fill(g,r,D(6),palette.Hover);
             if (cell.Index==-1)
             {
@@ -355,7 +391,11 @@ internal sealed class CandidateWindow : Form
     }
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { textFont?.Dispose(); titleFont?.Dispose(); smallFont?.Dispose(); }
+        if (disposing)
+        {
+            textFont?.Dispose(); titleFont?.Dispose(); smallFont?.Dispose();
+            ornament?.Dispose(); wallpaper?.Dispose();
+        }
         base.Dispose(disposing);
     }
 }

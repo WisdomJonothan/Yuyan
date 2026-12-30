@@ -86,7 +86,7 @@ public:
         }
         if(full.empty() && shortcuts.empty())return;
         auto add=[&](const Candidate &w){
-            if(full.size()<48 && std::none_of(full.begin(),full.end(),[&](const Candidate &v){return v.text==w.text;}))
+            if(full.size()<64 && std::none_of(full.begin(),full.end(),[&](const Candidate &v){return v.text==w.text;}))
                 full.push_back(w);
         };
         if(full.empty() && !rows.empty())add(rows.front());
@@ -176,7 +176,7 @@ public:
             if(hit->explicitSave){
                 rows.erase(std::remove_if(rows.begin(),rows.end(),[&](const auto &w){return w.text==hit->word;}),rows.end());
                 rows.insert(rows.begin(),Candidate{hit->word,hit->spelling,code.size()});
-                if(rows.size()>48)rows.resize(48);
+                if(rows.size()>64)rows.resize(64);
                 return {hit->word,true};
             }
         }
@@ -226,7 +226,7 @@ public:
         Suggestion suggestion{version.text,confirmed};
         rows.erase(std::remove_if(rows.begin()+1,rows.end(),[&](const auto &w){return w.text==version.text;}),rows.end());
         rows.insert(rows.begin()+(confirmed?0:1),std::move(version));
-        if(rows.size()>48)rows.resize(48);
+        if(rows.size()>64)rows.resize(64);
         return suggestion;
     }
     Text encode() const {

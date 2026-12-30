@@ -1,5 +1,6 @@
 #import <UIKit/UIKit.h>
 #include "Editing.hpp"
+#include "Chat.hpp"
 #include <memory>
 
 static NSString *stringOf(const std::string &s) {
@@ -12,9 +13,9 @@ static NSData *asset(NSString *name) {
 struct YYPalette {
     unsigned board,key,modifier,ink,accent,accentInk=0xffffff;
 };
-static constexpr NSInteger YYCloud=5,YYBay=6;
+static constexpr NSInteger YYCloud=5,YYBay=6,YYPalace=7,YYOrbit=8,YYBamboo=9;
 static NSArray<NSString *> *skinNames() {
-    return @[@"跟随系统",@"浅色",@"深色",@"青瓷",@"暮紫",@"云岫",@"星湾"];
+    return @[@"跟随系统",@"浅色",@"深色",@"青瓷",@"暮紫",@"云岫",@"星湾",@"丹阙",@"星轨",@"竹笺"];
 }
 static YYPalette colors(NSInteger skin,UITraitCollection *traits) {
     static constexpr YYPalette schemes[]={
@@ -23,9 +24,12 @@ static YYPalette colors(NSInteger skin,UITraitCollection *traits) {
         {0xd4ebe3,0xf7fffa,0xb7d9cc,0x113d35,0x066856},
         {0x241f33,0x453a57,0x332c45,0xfff6ff,0x7950ac},
         {0xfff7e7,0xfffdf3,0xd4ede1,0x103c36,0x116354},
-        {0x161936,0x273466,0x202949,0xf0efff,0xc2cbff,0x172145}
+        {0x161936,0x273466,0x202949,0xf0efff,0xc2cbff,0x172145},
+        {0x4b0d1c,0x8c2431,0x591423,0xfff3d6,0xf4cc78,0x4f111a},
+        {0x0c1031,0x342b73,0x171940,0xf7f7ff,0x66f1ec,0x101739},
+        {0xf5ecd3,0xfffbea,0xd4dfc4,0x193f34,0x245c46,0xfffbe8}
     };
-    if(skin<=0 || skin>YYBay)skin=traits.userInterfaceStyle==UIUserInterfaceStyleDark?2:1;
+    if(skin<=0 || skin>YYBamboo)skin=traits.userInterfaceStyle==UIUserInterfaceStyleDark?2:1;
     return schemes[skin-1];
 }
 static UIColor *rgb(unsigned value) {
@@ -150,28 +154,244 @@ static void landscape(CGContextRef ctx,CGSize size,BOOL night,BOOL preview) {
         }
     }
 }
+// The crown of each scene sits in the free space at the right of the
+// toolbar. Draw the same scene for the picker at a smaller point scale.
+struct YYBrush {
+    CGContextRef ctx;
+    CGFloat w,h;
+    void move(CGFloat x,CGFloat y)const{CGContextMoveToPoint(ctx,x,y);}
+    void line(CGFloat x,CGFloat y)const{CGContextAddLineToPoint(ctx,x,y);}
+    void curve(CGFloat a,CGFloat b,CGFloat c,CGFloat d,CGFloat e,CGFloat f)const{
+        CGContextAddCurveToPoint(ctx,a,b,c,d,e,f);
+    }
+    void color(unsigned c,CGFloat alpha=1)const{
+        CGContextSetRGBFillColor(ctx,(c>>16)/255.,((c>>8)&255)/255.,(c&255)/255.,alpha);
+    }
+    void fill(unsigned c,CGFloat alpha=1)const{color(c,alpha);CGContextFillPath(ctx);}
+    void stroke(unsigned c,CGFloat alpha,CGFloat width)const{
+        CGContextSetRGBStrokeColor(ctx,(c>>16)/255.,((c>>8)&255)/255.,(c&255)/255.,alpha);
+        CGContextSetLineWidth(ctx,width);CGContextStrokePath(ctx);
+    }
+    void disc(CGFloat x,CGFloat y,CGFloat r,unsigned c,CGFloat alpha)const{
+        color(c,alpha);CGContextFillEllipseInRect(ctx,CGRectMake(x-r,y-r,r*2,r*2));
+    }
+    void rect(CGFloat x,CGFloat y,CGFloat a,CGFloat b,unsigned c,CGFloat alpha=1)const{
+        color(c,alpha);CGContextFillRect(ctx,CGRectMake(x,y,a,b));
+    }
+    void ridge(CGFloat top,unsigned light,unsigned dark)const{
+        line(w,h);line(0,h);CGContextSaveGState(ctx);CGContextClip(ctx);
+        wash(ctx,top,h,light,dark);CGContextRestoreGState(ctx);
+    }
+};
+static void orbit(const YYBrush &p){
+    const CGFloat w=p.w,h=p.h;
+    wash(p.ctx,0,.59*h,0x0c1031,0x913ca4);wash(p.ctx,.59*h,h,0x913ca4,0x181b45);
+    auto star=[&](CGFloat x,CGFloat y,CGFloat s,unsigned c){
+        p.rect(x-2*s,y,5*s,s,c,.8);p.rect(x,y-2*s,s,5*s,c,.8);
+        p.rect(x-s,y-s,3*s,3*s,c,.35);p.rect(x,y,s,s,0xfffffc);
+    };
+    for(int i=1;i<=74;i++){
+        CGFloat x=floor(std::fmod(29.+i*101.,w)),y=floor(std::fmod(11.+i*i*17.+i*5.,h*.52));
+        if(x>w-51 && y<42)continue;
+        unsigned c=i%3?0x78f6ff:0xf8a7ff;
+        if(!(i%11))star(x,y,2,c);else p.rect(x,y,1+i%2,1+i%2,c,.38+.25*(i%3));
+    }
+    // A small striped planet. Draw the back of its ring before the disc.
+    const CGFloat cx=floor(w*.71),cy=floor(h*.32);
+    auto ring=[&](int start,int end,CGFloat dy){
+        for(int i=start;i<=end;++i){
+            CGFloat offset=std::floor(std::sqrt(121.-i*i)*.25);
+            CGFloat y=cy+2*std::round(-i*.4+dy*offset);
+            p.rect(cx+2*i,y,2,2,0x77fff6);
+            p.rect(cx+2*i,y+2,2,2,0x7e94ff,.67);
+        }
+    };
+    ring(-11,11,-1);
+    constexpr int widths[]={3,5,6,6,7,7,7,7,7,6,6,5,3};
+    for(int i=0;i<13;i++){
+        int radius=widths[i]*2;
+        unsigned c=i<2?0xffcafa:i<4?0xf586dc:i==4?0xffbbeb:i<8?0xbd63df:i<10?0x7540ca:0x5b3daf;
+        p.rect(cx-radius,cy-13+2*i,2*radius,2,c);
+    }
+    ring(-11,11,1);star(cx-23,cy-10,1,0xffdf84);
+    // Steps stay on a fixed grid even in landscape. Draw whole ridges
+    // as a single clipped path to keep the pixel edges crisp.
+    auto mountains=[&](CGFloat baseline,CGFloat amplitude,CGFloat shift,unsigned top,unsigned bottom){
+        p.move(0,h);
+        for(int i=0;i<w;i+=4){
+            auto triangle=[](CGFloat v){return std::abs(v-std::floor(v+.5))*2;};
+            CGFloat u=i/w+shift;
+            CGFloat y=baseline-amplitude*(triangle(u*3.4)+.4*triangle(u*9.1)+.15*triangle(u*22.));
+            y=4*std::floor(y*h*.25);
+            p.line(i,y);p.line(i+4,y);
+        }
+        p.ridge((baseline-1.6*amplitude)*h,top,bottom);
+    };
+    mountains(.68,.24,.04,0x9466d7,0x25225a);
+    mountains(.78,.21,.2,0x454bab,0x201c54);
+    mountains(.91,.20,.02,0x233275,0x100e36);
+    for(int trail=0;trail<3;trail++){
+        unsigned c=trail==1?0xb39aff:0x6efbfb;
+        for(int i=0;i<w;i+=3){
+            CGFloat u=i/w;
+            CGFloat y=h*(.60-.56*u+.16*std::sin(5*u+.5*trail))+trail*7;
+            y=2*std::floor(y*.5);
+            p.rect(i,y-2,3,6,c,.11);p.rect(i,y,3,2,c,trail==0?.89:.55);
+            if((i+trail*69)%123==0)star(i,y,2,c);
+        }
+    }
+    for(int i=0;i<30;i++){
+        CGFloat x=floor(std::fmod(31.+i*71.,w)),y=floor(h*(.81+.021*(i%8)));
+        p.rect(x,y,2+i%3,2,i%3?0x66f1ec:0xffb4ff,.87);
+    }
+    // The split orange tail, white breast and dark teal wing read clearly
+    // even in the last 50 points of the toolbar on a compact phone.
+    static constexpr const char *sprite[]={
+        "...W.............","...WW............","...WCC...........",
+        "....WCCC.........","....WCTTC..WWW...",".....WCTTCWWTWY..",
+        "......WTTWWWW....","....CWWWWWW......","..YCTTTWWC.......",
+        "OO...YCCCT.......","....YO..WC.......","...O.....WT......",
+        "..........C......"
+    };
+    for(int y=0;y<13;y++)for(int x=0;x<17;x++){
+        char pixel=sprite[y][x];
+        if(pixel=='.')continue;
+        unsigned c=pixel=='W'?0xfffffb:pixel=='T'?0x11536b:pixel=='C'?0x41eee6:pixel=='Y'?0xffdf7a:0xff805b;
+        p.rect(floor(w)-52+2*x,8+2*y,2,2,c);
+    }
+    star(floor(w)-12,14,2,0xffe48c);
+}
+static void bamboo(const YYBrush &p){
+    const CGFloat w=p.w,h=p.h;
+    wash(p.ctx,0,h,0xfff7dd,0xd8dfc3);
+    // Flecks of hand-laid paper. Deterministic so input never moves them.
+    for(int i=0;i<165;i++){
+        CGFloat x=std::fmod(53.+i*131.,w),y=std::fmod(17.+i*i*37.+i*5.,h);
+        p.move(x,y);p.line(x+1+i%6,y+(i%5-2)*.4);
+    }
+    p.stroke(0x996331,.16,.53);
+    auto leaves=[&](CGFloat x,CGFloat y,CGFloat s){
+        // A tapered brush stroke with an asymmetric tip and central fold.
+        for(auto v:std::array<CGPoint,6>{{{-22,21},{-29,3},{-8,38},{13,34},{31,25},{34,-6}}}){
+            CGFloat a=v.x*s,b=v.y*std::abs(s),dx=b*.18,dy=-a*.18;
+            p.move(x,y);
+            p.curve(x+a*.28-dx,y+b*.3-dy,x+a*.54,y+b*.9,x+a,y+b);
+            p.curve(x+a*.62+dx,y+b*.55+dy,x+a*.42+dx,y+b*.31+dy,x,y);
+            p.fill(a<0?0x326949:0x16452f,a<0?.74:.87);
+            p.move(x,y);p.line(x+a*.8,y+b*.78);p.stroke(0xf6f3c7,.43,.45);
+        }
+    };
+    auto cane=[&](CGFloat x,CGFloat lean,CGFloat width,CGFloat alpha){
+        for(int i=0;i<5;i++){
+            CGFloat y=h*(1.12-.28*i),u=x+lean*i;
+            CGFloat v=u+lean,t=y-.28*h;
+            p.move(u-width,y);p.line(u+width,y);p.line(v+width,t+2);
+            p.curve(v+width*.6,t,v-width*.6,t,v-width,t+2);
+            p.fill(0x326b46,alpha);
+            p.move(u-width*.56,y);p.line(v-width*.5,t+4);p.stroke(0xf7ffc2,.46,width*.38);
+            p.move(v-width-2,t+2);p.curve(v-width,t-1,v+width,t-1,v+width+2,t+2);
+            p.stroke(0x113c2d,alpha,1.8);
+        }
+    };
+    cane(w*.31,12,5,.17);cane(w*.84,-9,4,.2);
+    cane(8,10,7,.72);cane(w-9,-14,6,.67);
+    p.move(38,.28*h);p.curve(61,.22*h,97,.13*h,142,.22*h);
+    p.move(82,.19*h);p.line(107,.09*h);
+    p.move(w-37,.56*h);p.curve(w-64,.53*h,w-125,.35*h,w-166,.41*h);
+    p.move(w-77,.49*h);p.line(w-92,.57*h);p.stroke(0x214d31,.84,1.9);
+    leaves(78,.19*h,.86);leaves(135,.21*h,.82);leaves(107,.09*h,.65);
+    leaves(w-157,.4*h,-1);leaves(w-94,.56*h,-.82);leaves(w-65,.5*h,-.55);
+    leaves(18,.84*h,1.08);leaves(w-22,.24*h,-.85);
+    // An engraved 竹 seal, with unprinted breaks in its vermilion frame.
+    CGFloat x=w-39,y=9;
+    p.rect(x,y,24,26,0xa53622,.95);
+    for(int i=0;i<2;i++){
+        CGFloat u=x+4+i*9;
+        p.move(u+2,y+5);p.line(u,y+11);p.move(u+1,y+8);p.line(u+8,y+8);
+        p.move(u+4,y+8);p.line(u+4,y+21);
+        if(i)p.line(u+1,y+19);
+    }
+    p.stroke(0xfff2ca,.98,1.6);
+    p.move(x+2,y+17);p.line(x+2,y+2);p.line(x+22,y+2);
+    p.line(x+22,y+24);p.line(x+2,y+24);p.line(x+2,y+20);p.stroke(0xfff4d6,.92,.85);
+}
+static UIImage *palaceImage(){
+    NSData *bytes=asset(@"palace.jpg");
+    return bytes.length?[UIImage imageWithData:bytes]:nil;
+}
+// Keep the painted sun round, the pine on the left and the cloud border
+// visible. Only the middle of the landscape stretches to fill extra space.
+static void paintPalace(CGContextRef ctx,CGSize size,UIImage *paper){
+    CGFloat w=size.width,h=size.height;
+    if(!paper || paper.size.width<=0 || paper.size.height<=0){
+        wash(ctx,0,h,0x741125,0xb53630);return;
+    }
+    CGFloat aspect=paper.size.width/paper.size.height;
+    BOOL tall=w/h<aspect;
+    CGFloat length=tall?h:w,natural=tall?w/aspect:h*aspect;
+    CGFloat a=tall?.32:.37,b=tall?.74:.69;
+    auto draw=[&](CGFloat from,CGFloat to,CGFloat start,CGFloat span){
+        CGContextSaveGState(ctx);
+        CGContextClipToRect(ctx,tall?CGRectMake(0,from,w,to-from):CGRectMake(from,0,to-from,h));
+        [paper drawInRect:tall?CGRectMake(0,start,w,span):CGRectMake(start,0,span,h)];
+        CGContextRestoreGState(ctx);
+    };
+    CGFloat first=round(a*natural),last=length-round((1-b)*natural);
+    CGFloat middle=(last-first)/(b-a);
+    draw(0,first,0,first/a);
+    draw(first,last,first-a*middle,middle);
+    draw(last,length,length-(length-last)/(1-b),(length-last)/(1-b));
+}
+static void scene(CGContextRef ctx,CGSize size,NSInteger skin,UIImage *paper,BOOL preview){
+    CGFloat w=size.width,h=size.height;
+    if(w<=0 || h<=0)return;
+    if(skin==YYPalace){
+        paintPalace(ctx,size,paper);
+        wash(ctx,0,h,0x300616,0x350919,.24,.34);
+    }else if(skin==YYOrbit || skin==YYBamboo){
+        CGFloat s=preview?.36:1;
+        CGContextSaveGState(ctx);CGContextScaleCTM(ctx,s,s);
+        YYBrush p{ctx,w/s,h/s};
+        if(skin==YYOrbit)orbit(p);else bamboo(p);
+        CGContextRestoreGState(ctx);
+    }else landscape(ctx,size,skin==YYBay,preview);
+}
 @interface YYLandscape : UIView
 @property NSInteger skin;
+@property(nonatomic,strong) UIImage *paper;
 @end
 @implementation YYLandscape
 - (void)drawRect:(CGRect)rect {
-    landscape(UIGraphicsGetCurrentContext(),self.bounds.size,self.skin==YYBay,NO);
+    scene(UIGraphicsGetCurrentContext(),self.bounds.size,self.skin,self.paper,NO);
 }
 @end
 
 // Stretch only the flat centre. The rounded lip and top highlight retain
 // their thickness on a narrow letter, a 9-key tile and the wide space bar.
-static UIImage *capImage(YYPalette palette,NSInteger kind,BOOL solid,BOOL night) {
+static UIImage *capImage(YYPalette palette,NSInteger kind,BOOL solid,NSInteger skin) {
     UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(30,30)];
     UIImage *tile=[renderer imageWithActions:^(UIGraphicsImageRendererContext *surface){
-        UIBezierPath *path=[UIBezierPath bezierPathWithRoundedRect:CGRectMake(.4,.4,29.2,29.2) cornerRadius:9];
+        BOOL pixel=skin==YYOrbit,lacquer=skin==YYPalace,leaf=skin==YYBamboo,night=skin==YYBay;
+        UIBezierPath *path=[UIBezierPath bezierPathWithRoundedRect:CGRectMake(.4,.4,29.2,29.2)
+                                                     cornerRadius:pixel?2:leaf?6:9];
         unsigned color=kind==2?palette.accent:kind==1?palette.modifier:palette.key;
-        CGFloat alpha=solid || kind==2?1.:(night?.79:.69);
+        CGFloat alpha=solid || kind==2?1.:lacquer?.67:pixel || leaf?.76:night?.79:.69;
         [[rgb(color) colorWithAlphaComponent:alpha] setFill];[path fill];
         [path addClip];
-        wash(surface.CGContext,0,10,0xffffff,0xffffff,kind==2?.12:night?.08:.32,0);
-        [[UIColor.whiteColor colorWithAlphaComponent:night?.29:.78] setStroke];
-        path.lineWidth=1.35;[path stroke];
+        if(pixel){
+            YYBrush tile{surface.CGContext,30,30};
+            tile.rect(0,0,30,2,kind==2?0xcafffa:0x9996ff,.68);
+            tile.rect(0,27,30,3,0x0b113e,.52);
+            tile.rect(2,2,2,2,0xcffffd,.82);
+            tile.rect(26,25,2,2,0x77f4ff,.8);
+        }else{
+            wash(surface.CGContext,0,10,lacquer?0xffda96:0xffffff,0xffffff,
+                 kind==2?.16:night || lacquer?.08:.32,0);
+            if(lacquer)wash(surface.CGContext,21,30,0x33000d,0x33000d,0,.16);
+        }
+        UIColor *edge=lacquer?rgb(0xffd685):pixel?rgb(0x85edff):leaf?rgb(0x3b7052):UIColor.whiteColor;
+        [[edge colorWithAlphaComponent:lacquer?.54:pixel?.38:leaf?.32:night?.29:.78] setStroke];
+        path.lineWidth=leaf?1.:1.35;[path stroke];
     }];
     return [tile resizableImageWithCapInsets:UIEdgeInsetsMake(11,11,11,11) resizingMode:UIImageResizingModeStretch];
 }
@@ -190,6 +410,10 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     std::vector<yuyan::Text> _sounds;
     yuyan::Composition _draft;
     yuyan::Terminology _terms;
+    yuyan::Chat _chat;
+    std::vector<yuyan::Text> _shortcuts;
+    BOOL _noChat;
+    NSInteger _chatVersion;
     yuyan::WordMemory _learned;
     yuyan::WordMemory::Suggestion _suggestion;
     yuyan::Revision _revision;
@@ -203,6 +427,7 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     UIStackView *_strip,*_body;
     YYLandscape *_scene;
     NSArray<UIImage *> *_capImages;
+    UIImage *_swatches[YYBamboo-YYCloud+1];
     UIButton *_reading;
     NSLayoutConstraint *_height;
     YYPage _page;
@@ -221,6 +446,7 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     _private=[prefs boolForKey:@"private"];
     _large=[prefs boolForKey:@"large"];
     _noSuggestions=[prefs boolForKey:@"noSuggestions"];
+    _noChat=[prefs boolForKey:@"noChat"];
     _learning=[prefs boolForKey:@"learnSelections"];
     _groups=(unsigned)[prefs integerForKey:@"termGroups"]&7;
     _skin=[prefs integerForKey:@"skin"];
@@ -264,11 +490,16 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     // A missing or damaged model should leave ordinary typing available.
     BOOL validDictionary=blocks.count==names.count;
     NSData *model=asset(@"sentence.bin"),*association=asset(@"association.bin");
+    NSData *gap=asset(@"gap.bin"),*usage=asset(@"usage.bin");
     if(model.length)[blocks addObject:model];
     if(association.length)[blocks addObject:association];
+    if(gap.length)[blocks addObject:gap];
+    if(usage.length)[blocks addObject:usage];
     _assets=blocks.copy;
     NSData *terms=asset(@"terms.tsv");
     if(terms.length)_terms.load(yuyan::View(static_cast<const char *>(terms.bytes),terms.length));
+    NSData *chat=asset(@"chat.tsv");
+    if(chat.length)_chat.load(yuyan::View(static_cast<const char *>(chat.bytes),chat.length));
     if(validDictionary) {
         auto bytes=[](NSData *d){return yuyan::View(static_cast<const char *>(d.bytes),d.length);};
         try {
@@ -277,10 +508,15 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
             _decoder->loadLanguage(bytes(_assets[6]));
             _decoder->loadTriples(bytes(_assets[7]));
         }catch(const std::exception &) { _decoder.reset(); }
+        if(_decoder && usage.length){
+            try{_decoder->loadUsage(bytes(usage));}
+            catch(const std::exception &){ /* Continue with dictionary weights. */ }
+        }
         if(_decoder && model.length){
             try{
                 _decoder->loadSentence(bytes(model));
                 if(association.length)_decoder->loadAssociation(bytes(association));
+                if(gap.length)_decoder->loadGap(bytes(gap));
             }
             catch(const std::exception &){ /* Use the dictionary and local tables. */ }
         }
@@ -307,17 +543,20 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
 - (void)viewWillLayoutSubviews {
     [super viewWillLayoutSubviews];
     CGFloat next=self.traitCollection.verticalSizeClass==UIUserInterfaceSizeClassCompact ? 197 : (_large?316:273);
+    if(_page==YYSettings && next>197)next=MAX(next,299);
     if(!_draft.code.empty())next+=30;
     if(_height.constant!=next)_height.constant=next;
 }
 - (void)viewWillDisappear:(BOOL)animated {
     [self stopDelete];[self reset];_learned.clear();
     clearStack(_strip);clearStack(_body);_reading=nil;
+    _scene.paper=nil;
     if(_decoder)_decoder->releaseCache();
     [super viewWillDisappear:animated];
 }
 - (void)didReceiveMemoryWarning {
     [super didReceiveMemoryWarning];
+    for(auto &image:_swatches)image=nil;
     if(_decoder) _decoder->releaseCache();
 }
 - (void)textDidChange:(id<UITextInput>)input {
@@ -366,6 +605,7 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
 - (void)reset {
     [self clearRevision];
     _pageStart=0;
+    _shortcuts.clear();
     _ordinary=NO;_suggestion={};
     _draft.clear(); _previous.clear(); _choices.clear(); _sounds.clear();
     if(_decoder)_decoder->clearPath();
@@ -379,11 +619,11 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     b.titleLabel.minimumScaleFactor=.62;
     b.titleLabel.lineBreakMode=NSLineBreakByTruncatingTail;
     YYPalette c=colors(_skin,self.traitCollection);
-    b.layer.cornerRadius=kind==3?6:8;
+    b.layer.cornerRadius=_skin==YYOrbit?2:kind==3?6:8;
     b.backgroundColor=kind==3?UIColor.clearColor:rgb(kind==2?c.accent:kind==1?c.modifier:c.key);
     if(_capImages && ![act hasPrefix:@"skin:"]) {
         if(kind==3){
-            b.backgroundColor=[rgb(c.board) colorWithAlphaComponent:_opaqueCaps?1:.81];
+            b.backgroundColor=[rgb(c.board) colorWithAlphaComponent:_opaqueCaps?1:_skin==YYPalace?.68:.81];
         }else{
             b.backgroundColor=UIColor.clearColor;
             [b setBackgroundImage:_capImages[kind] forState:UIControlStateNormal];
@@ -506,15 +746,16 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
 - (BOOL)paged {
     return _page==YYExpand && _draft.code.size()>=11 && !_choices.empty();
 }
-- (UIButton *)sentence:(const yuyan::Candidate &)item prefix:(NSString *)prefix compare:(yuyan::View)base action:(NSString *)action {
+- (UIButton *)sentence:(const yuyan::Candidate &)item prefix:(NSString *)prefix compare:(yuyan::View)base action:(NSString *)action width:(CGFloat)width {
     auto palette=colors(_skin,self.traitCollection);
     NSString *title=[prefix stringByAppendingString:stringOf(item.text)];
     // Allow two lines on a narrow phone, including the rank and edit key.
-    CGFloat available=MAX(320,self.view.bounds.size.width)-64;
-    CGFloat size=title.length*16<=available?16:std::clamp(floor(2*available/title.length),9.,13.);
-    UIButton *pick=[self button:title action:action size:size kind:0];
+    CGFloat available=width?width-8:MAX(320,self.view.bounds.size.width)-64;
+    CGFloat size=title.length*16<=available?16:std::clamp(floor(available/ceil(title.length/2.)),9.,13.);
+    UIButton *pick=[self button:title action:action size:size kind:width && base.empty()?2:0];
     pick.accessibilityLabel=title;
-    pick.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;
+    if(width)[pick.widthAnchor constraintEqualToConstant:width].active=YES;
+    else pick.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;
     pick.titleLabel.numberOfLines=2;pick.titleLabel.lineBreakMode=NSLineBreakByCharWrapping;
     if(!base.empty()){
         NSMutableAttributedString *label=[[NSMutableAttributedString alloc] initWithString:title
@@ -538,7 +779,7 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
         NSString *kind=!complete?@"首段 · ":item.text==_suggestion.text?@"已学 · ":@"";
         NSString *prefix=[NSString stringWithFormat:@" %zu  %@",i+1,kind];
         yuyan::View base=i && complete && _choices.front().used==item.used?_choices.front().text:yuyan::View{};
-        [r addArrangedSubview:[self sentence:item prefix:prefix compare:base action:[NSString stringWithFormat:@"pick:%zu",i]]];
+        [r addArrangedSubview:[self sentence:item prefix:prefix compare:base action:[NSString stringWithFormat:@"pick:%zu",i] width:0]];
         if(yuyan::Revision::available(_draft.code,_draft.locked,item)){
             UIButton *edit=[self button:@"改" action:[NSString stringWithFormat:@"edit:%zu",i] size:16 kind:1];
             edit.accessibilityLabel=[NSString stringWithFormat:@"修改第 %zu 个候选",i+1];
@@ -585,7 +826,7 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
         ]];
         if(editing)for(size_t i=0;i<_followUps.size();++i){
             NSString *action=[NSString stringWithFormat:@"continue:%zu",i];
-            UIButton *b=[self sentence:_followUps[i] prefix:@" 联改 · " compare:_revision.preview().text action:action];
+            UIButton *b=[self sentence:_followUps[i] prefix:@" 联改 · " compare:_revision.preview().text action:action width:0];
             b.accessibilityHint=@"保留刚才的修改，再替换标色位置，可撤销";
             [b.heightAnchor constraintEqualToConstant:41].active=YES;
             [list addArrangedSubview:b];
@@ -595,7 +836,7 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
             [list addArrangedSubview:r];[r.heightAnchor constraintEqualToConstant:41].active=YES;
             if(editing && _linkEdits){
                 NSString *action=[NSString stringWithFormat:@"swap:%zu",i];
-                UIButton *option=[self sentence:choices[i] prefix:@"  " compare:_revision.preview().text action:action];
+                UIButton *option=[self sentence:choices[i] prefix:@"  " compare:_revision.preview().text action:action width:0];
                 option.accessibilityHint=@"用这句预览替换标色的字，可撤销";
                 [r addArrangedSubview:option];++i;continue;
             }
@@ -615,34 +856,44 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     }else if(_page==YYSettings) {
         UIStackView *r=[self row];
         NSArray<NSString *> *names=skinNames();
+        BOOL compact=self.traitCollection.verticalSizeClass==UIUserInterfaceSizeClassCompact;
         for(NSInteger i=0;i<(NSInteger)names.count;i++){
-            if(i==3)r=[self row];
+            if(compact?i==5:(i==3 || i==7))r=[self row];
             BOOL selected=i==_skin;
             NSString *title=selected?[@"✓ " stringByAppendingString:names[i]]:names[i];
             UIButton *b=[self button:title action:[NSString stringWithFormat:@"skin:%ld",(long)i] size:14 kind:selected?2:0];
             YYPalette sample=colors(i,self.traitCollection);
             if(i>=YYCloud){
-                UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(90,48)];
-                UIImage *swatch=[renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx){
-                    landscape(ctx.CGContext,CGSizeMake(90,48),i==YYBay,YES);
-                    // Veil only the label area, leaving the miniature skyline visible.
-                    wash(ctx.CGContext,8,27,sample.board,sample.board,0,.96);
-                    wash(ctx.CGContext,27,48,sample.board,sample.board,.96,0);
-                }];
-                [b setBackgroundImage:swatch forState:UIControlStateNormal];
+                auto &sampleImage=_swatches[i-YYCloud];
+                if(!sampleImage){
+                    UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(90,48)];
+                    UIImage *photo=i==YYPalace?(_scene.paper?:palaceImage()):nil;
+                    sampleImage=[renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx){
+                        scene(ctx.CGContext,CGSizeMake(90,48),i,photo,YES);
+                        wash(ctx.CGContext,5,20,sample.board,sample.board,0,.9);
+                        wash(ctx.CGContext,20,30,sample.board,sample.board,.9,.9);
+                        wash(ctx.CGContext,30,47,sample.board,sample.board,.9,0);
+                    }];
+                }
+                [b setBackgroundImage:sampleImage forState:UIControlStateNormal];
                 b.clipsToBounds=YES;
             }
+            b.layer.cornerRadius=i==YYOrbit?2:8;
             b.backgroundColor=rgb(sample.key);
             [b setTitleColor:rgb(sample.ink) forState:UIControlStateNormal];
             b.layer.borderWidth=selected?2:.5;
             b.layer.borderColor=[rgb(sample.accent) colorWithAlphaComponent:selected?1:.42].CGColor;
             b.accessibilityLabel=[NSString stringWithFormat:@"%@皮肤",names[i]];
+            if(i==YYPalace)b.accessibilityHint=@"绛红色山水，描金键帽";
+            if(i==YYOrbit)b.accessibilityHint=@"蓝紫像素夜空，青蓝方键";
+            if(i==YYBamboo)b.accessibilityHint=@"米白纸色，青竹与朱印";
             if(selected)b.accessibilityTraits|=UIAccessibilityTraitSelected;
             [r addArrangedSubview:b];
         }
         r=[self row];
         [self add:r title:_private?@"隐私模式 开":@"隐私模式 关" id:@"privacy"];
         [self add:r title:_noSuggestions?@"联想 关":@"联想 开" id:@"suggest"];
+        [self add:r title:_noChat?@"短句 关":@"短句 开" id:@"chatHints"];
         r=[self row];
         [self add:r title:_large?@"标准高度":@"加高键盘" id:@"large"];
         [self add:r title:@"词库与学习" id:@"words"];
@@ -727,10 +978,17 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     return line;
 }
 - (UIButton *)chip:(UIStackView *)line text:(NSString *)label action:(NSString *)act primary:(BOOL)primary size:(CGFloat)size {
-    UIButton *b=[self button:label action:act size:size kind:primary?2:3];
+    UIButton *b=[self button:label action:act size:size kind:[act hasPrefix:@"chat:"]?1:primary?2:3];
     BOOL compact=_capImages && _page==YYType && _draft.code.empty();
     CGFloat width=[label sizeWithAttributes:@{NSFontAttributeName:b.titleLabel.font}].width+(compact?9:20);
     CGFloat target=[act hasPrefix:@"char:"]?35:MAX(compact?36:40,ceil(width));
+    if(!_shortcuts.empty()){
+        if([act isEqualToString:@"end"])target=std::min<CGFloat>(target,82);
+        if([act hasPrefix:@"chat:"]){
+            CGFloat room=(MAX(320,self.view.bounds.size.width)-145)/_shortcuts.size();
+            target=std::min<CGFloat>(target,room);
+        }
+    }
     [b.widthAnchor constraintEqualToConstant:target].active=YES;
     [line addArrangedSubview:b];
     return b;
@@ -761,17 +1019,34 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     if(at!=code.size())caption+="│";
     caption+=code.substr(at,end-at);
     if(end!=code.size())caption+="…";
-    if(_nine && _draft.locked.empty() && !_choices.empty() && at==code.size() && code.size()<=7)
+    if(_shortcuts.empty() && _nine && _draft.locked.empty() && !_choices.empty() && at==code.size() && code.size()<=7)
         caption+="  "+_choices.front().spelling;
     return stringOf(caption);
 }
 - (void)updateCursor {
+    if(_page==YYType && (!_shortcuts.empty() || _draft.cursor==_draft.code.size())){
+        clearStack(_strip);[self renderOptions];return;
+    }
     [_reading setTitle:[self reading] forState:UIControlStateNormal];
+}
+- (BOOL)canSuggestChat {
+    return _document && _page==YYType && !_private && !_sensitive && !_noChat && !_ordinary &&
+           !_revision.active() && _suggestion.text.empty() && !self.textDocumentProxy.isSecureTextEntry;
 }
 - (void)renderPreedit {
     UIStackView *line=[self scrollRow:33];
     if(_page==YYExpand)[self chip:line text:@"" action:@"globe" primary:NO size:15];
     [self chip:line text:@"×" action:@"clear" primary:NO size:19];
+    if(!_shortcuts.empty()){
+        _reading=[self chip:line text:[self reading] action:@"end" primary:NO size:14];
+        for(size_t i=0;i<_shortcuts.size();++i){
+            NSString *title=stringOf(_shortcuts[i]);
+            UIButton *b=[self chip:line text:[@"续 " stringByAppendingString:title] action:[NSString stringWithFormat:@"chat:%zu",i] primary:NO size:14];
+            b.tag=-_chatVersion;
+            b.accessibilityLabel=[@"常用短句，" stringByAppendingString:title];
+            b.accessibilityHint=@"点选输入整句";
+        }
+    }
     if(!_suggestion.text.empty() && !_revision.pending()){
         UIButton *b=[self chip:line text:@"已学 · 还原" action:@"ordinary" primary:_suggestion.first size:14];
         b.accessibilityHint=@"本次恢复原始候选，不删除已学词";
@@ -780,7 +1055,7 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
         [self chip:line text:@"纠错" action:@"revise" primary:_revision.pending() size:14];
         if(_revision.pending())[self chip:line text:@"还原" action:@"original" primary:NO size:14];
     }
-    _reading=[self chip:line text:[self reading] action:@"end" primary:NO size:14];
+    if(_shortcuts.empty())_reading=[self chip:line text:[self reading] action:@"end" primary:NO size:14];
     if(!_draft.locked.empty()) {
         auto lock=_draft.locked;
         if(lock.size()>12)lock="…"+lock.substr(lock.size()-11);
@@ -849,11 +1124,41 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     }
     _alternatives=_revision.options(*_decoder,_sound,_pair,_prior,_editRows);
 }
+- (void)renderOptions {
+    ++_chatVersion;
+    _shortcuts=_chat.matches(_draft,[self canSuggestChat],_choices.empty()?yuyan::View{}:yuyan::View(_choices.front().text));
+    [self renderPreedit];
+    if([self paged]){[self pageControls];return;}
+    UIStackView *line=[self scrollRow:39];
+    if(!_choices.empty() || _page==YYExpand)
+        [self chip:line text:_page==YYExpand?@"⌃":@"⌄" action:@"more" primary:NO size:18];
+    // Keep both leading sentences in reach and mark their differences.
+    // Long rows wrap before the remaining horizontal suggestions.
+    BOOL pair=_draft.code.size()>=11 && _choices.size()>=2 &&
+              _choices[0].used==_draft.code.size() && _choices[1].used==_draft.code.size() &&
+              _choices[0].text.size()>=12 && _choices[1].text.size()>=12;
+    CGFloat width=floor((MAX(320,self.view.bounds.size.width)-60)/2);
+    for(size_t i=0;i<std::min(size_t(20),_choices.size());++i) {
+        NSString *action=[NSString stringWithFormat:@"pick:%zu",i];
+        if(pair && i<2){
+            yuyan::View base=i?yuyan::View(_choices.front().text):yuyan::View{};
+            size_t count=_choices[i].text.size()/3;
+            // Let the strip scroll when an exceptional phrase cannot fit
+            // even at the minimum legible two-line size.
+            CGFloat fit=std::max<CGFloat>(9*((count+1)/2)+8,std::min<CGFloat>(width,16*count+20));
+            [line addArrangedSubview:[self sentence:_choices[i] prefix:@"" compare:base action:action width:fit]];
+        }else{
+            [self chip:line text:stringOf(_choices[i].text) action:action primary:i==0 size:19];
+        }
+    }
+    [self chip:line text:stringOf(_draft.code) action:@"raw" primary:NO size:15];
+}
 - (void)renderStrip {
     [self.view setNeedsLayout];
     _reading=nil;
     clearStack(_strip);
     _choices.clear();
+    _shortcuts.clear();
     _sounds.clear();
     if(_revision.active() && !_revision.matches(_draft.code,_draft.locked))[self clearRevision];
     UIButton *enter=(UIButton *)[_body viewWithTag:431];
@@ -871,14 +1176,7 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
             _suggestion=_learned.rank(_draft.code,_choices,personalize,_draft.locked);
             _revision.promote(_choices);
             _sounds=_decoder->tones(_draft.remaining());
-            [self renderPreedit];
-            if([self paged]){[self pageControls];return;}
-            UIStackView *line=[self scrollRow:39];
-            if(!_choices.empty() || _page==YYExpand)[self chip:line text:_page==YYExpand?@"⌃":@"⌄" action:@"more" primary:NO size:18];
-            for(size_t i=0;i<std::min(size_t(20),_choices.size());++i) {
-                [self chip:line text:stringOf(_choices[i].text) action:[NSString stringWithFormat:@"pick:%zu",i] primary:i==0 size:19];
-            }
-            [self chip:line text:stringOf(_draft.code) action:@"raw" primary:NO size:15];
+            [self renderOptions];
         }catch(const std::exception &){
             _decoder.reset();_latin=YES;[self reset];[self renderStrip];[self renderKeys];return;
         }
@@ -933,12 +1231,17 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     BOOL solid=UIAccessibilityIsReduceTransparencyEnabled() ||
                self.traitCollection.accessibilityContrast==UIAccessibilityContrastHigh;
     _scene.hidden=_skin<YYCloud;
+    if(_skin!=YYPalace)_scene.paper=nil;
+    else if(!_scene.paper){
+        _scene.paper=palaceImage();
+        [_scene setNeedsDisplay];
+    }
     if(_scene.hidden) {
         _capImages=nil;
     }else if(!_capImages || _scene.skin!=_skin || solid!=_opaqueCaps) {
         _scene.skin=_skin;_opaqueCaps=solid;
         [_scene setNeedsDisplay];
-        _capImages=@[capImage(c,0,solid,_skin==YYBay),capImage(c,1,solid,_skin==YYBay),capImage(c,2,solid,_skin==YYBay)];
+        _capImages=@[capImage(c,0,solid,_skin),capImage(c,1,solid,_skin),capImage(c,2,solid,_skin)];
     }
     [self renderStrip];[self renderKeys];
 }
@@ -1112,6 +1415,13 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
         }
         return;
     }
+    if([key hasPrefix:@"chat:"]){
+        size_t i=(size_t)[key substringFromIndex:5].integerValue;
+        if(sender.tag!=-_chatVersion || i>=_shortcuts.size() || ![self canSuggestChat] || !_draft.locked.empty() ||
+           _draft.cursor!=_draft.code.size() || ![_document isEqualToString:self.textDocumentProxy.documentIdentifier.UUIDString])return;
+        NSString *text=stringOf(_shortcuts[i]);
+        [self reset];[self insert:text associate:NO];[self render];return;
+    }
     if([key hasPrefix:@"pick:"]){[self choose:(size_t)[key substringFromIndex:5].integerValue tapped:YES];return;}
     if([key hasPrefix:@"tone:"]){
         auto value=std::string([key substringFromIndex:5].UTF8String);
@@ -1189,6 +1499,8 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
         [self restoreWords];
     }else if([key isEqualToString:@"suggest"]){
         _noSuggestions=!_noSuggestions;[prefs setBool:_noSuggestions forKey:@"noSuggestions"];
+    }else if([key isEqualToString:@"chatHints"]){
+        _noChat=!_noChat;[prefs setBool:_noChat forKey:@"noChat"];
     }else if([key isEqualToString:@"large"]){
         _large=!_large;[prefs setBool:_large forKey:@"large"];[self.view setNeedsLayout];
     }else if([key isEqualToString:@"forget"]){

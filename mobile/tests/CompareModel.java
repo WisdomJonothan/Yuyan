@@ -41,6 +41,10 @@ public final class CompareModel {
                     Decoder.class.getMethod("loadSentence",ByteBuffer.class).invoke(d,map("data/sentence.bin"));
                     if(!variant.equals("noAssociation"))
                         Decoder.class.getMethod("loadAssociations",ByteBuffer.class).invoke(d,map("data/association.bin"));
+                    if(!variant.equals("noGap")&&Files.isRegularFile(Paths.get("data/gap.bin")))
+                        Decoder.class.getMethod("loadGap",ByteBuffer.class).invoke(d,map("data/gap.bin"));
+                    if(!variant.equals("noUsage")&&Files.isRegularFile(Paths.get("data/usage.bin")))
+                        Decoder.class.getMethod("loadUsage",ByteBuffer.class).invoke(d,map("data/usage.bin"));
                 }
             }
             for(boolean nine:new boolean[]{true,false}){

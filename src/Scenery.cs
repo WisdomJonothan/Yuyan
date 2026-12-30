@@ -6,18 +6,39 @@ namespace Yuyan;
 
 // Original vector artwork. The sky is transparent in the popup so the
 // ornament can sit between the preedit and page controls without a seam.
-internal static class Scenery
+internal static partial class Scenery
 {
     private static Color C(int hex,int a=255) => Color.FromArgb(a,(hex>>16)&255,(hex>>8)&255,hex&255);
 
-    internal static void Draw(Graphics g, Rectangle box, Palette palette, bool full=false)
+    internal static void Draw(Graphics g, Rectangle box, Palette palette, bool full=false, bool lower=false)
     {
         if (!palette.Illustrated || box.Width<8 || box.Height<6) return;
         var state=g.Save();
         g.SetClip(box,CombineMode.Intersect);
         g.TranslateTransform(box.X,box.Y);
         g.SmoothingMode=SmoothingMode.AntiAlias;
-        float w=box.Width,h=box.Height,unit=Math.Min(w/240f,h/100f);
+        float w=box.Width,h=box.Height;
+        if(palette.Vermilion)Palace(g,w,h,full);
+        else if(palette.Pixels)Arcade(g,w,h,full);
+        else if(palette.InkWash)Bamboo(g,w,h,full);
+        else Landscape(g,w,h,palette,full);
+        if (!full)
+        {
+            Color sky=lower ? palette.Base : palette.Surface;
+            float edge=Math.Min(w*.18f,h*.75f);
+            using var haze=new LinearGradientBrush(new PointF(0,0),new PointF(edge,0),sky,Color.FromArgb(0,sky));
+            haze.WrapMode=WrapMode.TileFlipX;
+            g.FillRectangle(haze,0,0,edge,h);
+            g.TranslateTransform(w,0);
+            g.ScaleTransform(-1,1);
+            g.FillRectangle(haze,0,0,edge,h);
+        }
+        g.Restore(state);
+    }
+
+    private static void Landscape(Graphics g,float w,float h,Palette palette,bool full)
+    {
+        float unit=Math.Min(w/240f,h/100f);
         bool night=palette.Night;
         if (full)
         {
@@ -115,19 +136,5 @@ internal static class Scenery
             Swallow(.29f,.23f,.88f);
             Swallow(.42f,.14f,.50f);
         }
-        if (!full)
-        {
-            // Fade the horizon into the window instead of cutting the
-            // mountain or water off against a hard rectangular border.
-            Color sky=box.Top<h ? palette.Surface : palette.Base;
-            float edge=Math.Min(w*.18f,h*.75f);
-            using var haze=new LinearGradientBrush(new PointF(0,0),new PointF(edge,0),sky,Color.FromArgb(0,sky));
-            haze.WrapMode=WrapMode.TileFlipX;
-            g.FillRectangle(haze,0,0,edge,h);
-            g.TranslateTransform(w,0);
-            g.ScaleTransform(-1,1);
-            g.FillRectangle(haze,0,0,edge,h);
-        }
-        g.Restore(state);
     }
 }

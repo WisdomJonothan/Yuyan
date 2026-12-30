@@ -60,6 +60,7 @@ internal sealed class Options
                                                !Regex.IsMatch(s, @"[\p{Cc}\p{Zl}\p{Zp}]");
     internal static Options Load()
     {
+        PalaceArtwork.Configure(Home);
         try
         {
             if (File.Exists(Config) && new FileInfo(Config).Length < 512 * 1024)

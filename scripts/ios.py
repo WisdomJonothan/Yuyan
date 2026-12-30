@@ -10,17 +10,21 @@ from xml.etree import ElementTree
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 ROOT=Path(__file__).resolve().parents[1]
-VERSION="0.1.6"
-BUILD=5
+VERSION="0.1.7"
+BUILD=6
 IOS=ROOT/"mobile/ios"
 RES=IOS/"Resources"
 ASSETS={
+    "palace.jpg":"assets/palace.jpg",
     "pinyin.yym":"out/mobile/pinyin.yym",
     "syllables.txt":"out/mobile/syllables.txt",
     "follow.tsv":"out/mobile/follow.tsv",
     "joins.bin":"out/data/joins.bin",
     "symbols.tsv":"data/symbols.tsv",
     "terms.tsv":"data/terms.tsv",
+    "chat.tsv":"data/chat.tsv",
+    "gap.bin":"data/gap.bin",
+    "usage.bin":"data/usage.bin",
     "pairs.bin":"data/pairs.bin",
     "triples.bin":"data/triples.bin",
     "sentence.bin":"data/sentence.bin",
@@ -31,6 +35,7 @@ ASSETS={
     "NOTICE.txt":"NOTICE.md",
 }
 PROJECT=[
+    "Chat.hpp",
     "App.m","App-Info.plist","Keyboard.mm","Keyboard-Info.plist","Decoder.hpp","Editing.hpp","SentenceModel.hpp","PrivacyInfo.xcprivacy",
     "Assets.xcassets/Contents.json","Assets.xcassets/AppIcon.appiconset/Contents.json",
     "Assets.xcassets/AppIcon.appiconset/Icon.png","Assets.xcassets/Swallow.imageset/Contents.json",
@@ -127,6 +132,15 @@ def verify():
     if tokens[:3]!=(0,1,2) or min(tokens[3:])<0x3400 or len(set(tokens))!=v:
         raise ValueError("Invalid sentence vocabulary")
     pairs=(RES/"association.bin").read_bytes()
+    gap=(RES/"gap.bin").read_bytes()
+    if len(gap)!=16+6144*490 or gap[:16]!=struct.pack("<4sIII",b"YYG1",6144,96,32) or gap[16:16+2*v]!=model[16:16+2*v]:
+        raise ValueError("Invalid gap model")
+    usage=(RES/"usage.bin").read_bytes()
+    if len(usage)<8 or usage[:4]!=b"YYU1" or len(usage)!=8+9*struct.unpack_from("<I",usage,4)[0]:
+        raise ValueError("Invalid usage table")
+    for name in ("usage.bin","gap.bin","chat.tsv"):
+        if (RES/name).read_bytes()!=(ROOT/ASSETS[name]).read_bytes():
+            raise ValueError("Stale resource: "+name)
     if pairs!=(ROOT/ASSETS["association.bin"]).read_bytes() or len(pairs)!=8+2560*2560//2 or \
             struct.unpack_from("<4sI",pairs)!=(b"YYS1",2560):
         raise ValueError("Invalid sentence association table")

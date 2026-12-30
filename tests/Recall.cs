@@ -26,7 +26,7 @@ internal static class Recall
         int count=Select(engine,index);
         return engine.Handle(Keys.D1+index%Engine.PageSize).Text==goal ? count : Miss;
     }
-    private static int Local(Engine engine,string head,string goal,bool multi)
+    internal static int Local(Engine engine,string head,string goal,bool multi)
     {
         if(head==null || head.Length!=goal.Length || head==goal)return Miss;
         int steps=0;
@@ -64,7 +64,7 @@ internal static class Recall
     // The same fallback on both versions: take the longest matching native
     // prefix within four pages. A partial selection must leave the rest
     // composing, and a final selection must commit the full reference.
-    private static int Prefix(Engine engine,string goal,bool original=false)
+    internal static int Prefix(Engine engine,string goal,bool original=false)
     {
         int steps=original ? 1 : 0;
         if(original)engine.Handle(Keys.PageUp);

@@ -101,6 +101,10 @@ public final class EditCoverage {
         if(Files.isRegularFile(Paths.get("data/sentence.bin"))){
             Decoder.class.getMethod("loadSentence",ByteBuffer.class).invoke(model,map("data/sentence.bin"));
             Decoder.class.getMethod("loadAssociations",ByteBuffer.class).invoke(model,map("data/association.bin"));
+            if(Files.isRegularFile(Paths.get("data/gap.bin")))
+                Decoder.class.getMethod("loadGap",ByteBuffer.class).invoke(model,map("data/gap.bin"));
+            if(Files.isRegularFile(Paths.get("data/usage.bin")))
+                Decoder.class.getMethod("loadUsage",ByteBuffer.class).invoke(model,map("data/usage.bin"));
         }
         List<String> lines=Files.readAllLines(Paths.get(args[2]),StandardCharsets.UTF_8);
         Adapter adapter=new Adapter();

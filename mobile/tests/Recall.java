@@ -19,6 +19,11 @@ public final class Recall {
             Decoder.class.getMethod("loadSentence",java.nio.ByteBuffer.class).invoke(d,CompareModel.map(path));
             if(!Boolean.getBoolean("noAssociation"))
                 Decoder.class.getMethod("loadAssociations",java.nio.ByteBuffer.class).invoke(d,CompareModel.map(tables+"association.bin"));
+            String gap=System.getProperty("gap",tables+"gap.bin");
+            if(!Boolean.getBoolean("noGap")&&Files.isRegularFile(Paths.get(gap)))
+                Decoder.class.getMethod("loadGap",java.nio.ByteBuffer.class).invoke(d,CompareModel.map(gap));
+            if(!Boolean.getBoolean("noUsage")&&Files.isRegularFile(Paths.get(tables+"usage.bin")))
+                Decoder.class.getMethod("loadUsage",java.nio.ByteBuffer.class).invoke(d,CompareModel.map(tables+"usage.bin"));
         }
         for(String file:files)for(String layout:System.getProperty("layouts","9,26").split(",")){
             int count=0,one=0,five=0,twenty=0,any=0,edits=0,letters=0,keystrokes=0;

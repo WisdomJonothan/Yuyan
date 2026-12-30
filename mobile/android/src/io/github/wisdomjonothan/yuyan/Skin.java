@@ -6,11 +6,11 @@ import android.content.res.Configuration;
 /** Keycaps, text and actions are chosen together, also in the live picker. */
 enum Skin {
     SYSTEM("跟随系统"), LIGHT("浅色"), DARK("深色"), CELADON("青瓷"), VIOLET("暮紫"),
-    PEAKS("云岫"), ORBIT("星湾");
+    PEAKS("云岫"), ORBIT("星湾"), PALACE("丹阙"), PIXEL("星轨"), BAMBOO("竹笺");
 
     final String label;
     Skin(String label){this.label=label;}
-    boolean illustrated(){return this==PEAKS||this==ORBIT;}
+    boolean illustrated(){return this==PEAKS||this==ORBIT||this==PALACE||this==PIXEL||this==BAMBOO;}
 
     static Skin read(SharedPreferences prefs){
         if(!prefs.contains("skin")){
@@ -33,6 +33,12 @@ enum Skin {
         if(this==SYSTEM)return ((config.uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES
                 ?DARK:LIGHT).colors(config);
         switch(this){
+            case PALACE:return new Colors(0xff4b0d1c,0xe78c2431,0xee591423,0xfffff3d6,0xfff9dca8,
+                0xf3772732,0xffffd685,0xfff4cc78,0xff4f111a);
+            case PIXEL:return new Colors(0xff0c1031,0xe5342b73,0xee171940,0xfff7f7ff,0xffc8d5ff,
+                0xed302968,0xff7df7fa,0xff66f1ec,0xff101739);
+            case BAMBOO:return new Colors(0xfff5ecd3,0xe7fffbea,0xefd4dfc4,0xff193f34,0xff44624f,
+                0xf8f8e4c3,0xff7d2b1d,0xff245c46,0xfffffbe8);
             case PEAKS:return new Colors(0xfff9eedc,0xeafffdf5,0xe0c4dcd1,0xff153f3d,0xff385e55,
                 0xe7fee7bc,0xff713c1c,0xff195b53,0xfffff9e9);
             case ORBIT:return new Colors(0xff141531,0xdc343659,0xea202442,0xfff9f7ff,0xffc7c7ec,

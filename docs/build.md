@@ -66,7 +66,7 @@ $env:ANDROID_HOME = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
 .\scripts\build.ps1 -Target Android
 ```
 
-这个流程使用 `javac`、D8、AAPT2、zipalign 和 apksigner，自动执行九键与二十六键解码测试、签名及对齐验证，并列出 APK 权限。调试包在 `artifacts\Yuyan-0.1.6-Android-debug.apk`，调试密钥在 `.cache\debug.p12`。调试密钥仅用于开发。每次运行都会创建独立的临时打包目录并在退出时清理本次目录。构建中断时可以保留之前验证通过的 APK。
+这个流程使用 `javac`、D8、AAPT2、zipalign 和 apksigner，自动执行九键与二十六键解码测试、签名及对齐验证，并列出 APK 权限。调试包在 `artifacts\Yuyan-0.1.7-Android-debug.apk`，调试密钥在 `.cache\debug.p12`。调试密钥仅用于开发。每次运行都会创建独立的临时打包目录并在退出时清理本次目录。构建中断时可以保留之前验证通过的 APK。
 
 ### 界面回归
 
@@ -92,14 +92,14 @@ try {
     $env:YUYAN_STORE_PASS = $null
     $password.Dispose()
 }
-.\scripts\test-android-ui.ps1 -Apk 'artifacts\Yuyan-0.1.6-Android.apk'
+.\scripts\test-android-ui.ps1 -Apk 'artifacts\Yuyan-0.1.7-Android.apk'
 ```
 
 独立脚本 `.\scripts\android.ps1 -Release -SkipData` 使用相同的签名参数，适合复用现有移动词库。调试包和正式包签名不同，不能直接覆盖安装。不同签名、SDK 和词库版本生成的文件校验值可能不同。
 
 ## 发布前核对
 
-Windows、Android 和 iOS 源码包统一使用 0.1.6。Windows 便携包与注册版的进程和设置分开，不含注册所需的组件。独立开发测试包的命令见[试用指南](preview.md)。
+Windows、Android 和 iOS 源码包统一使用 0.1.7。Windows 便携包与注册版的进程和设置分开，不含注册所需的组件。独立开发测试包的命令见[试用指南](preview.md)。
 
 在 Windows 和安卓正式包均已生成后，执行以下命令打包 iOS 源码、验证各端词库和版权声明、核对 Windows 安装程序的嵌入内容，并为四份文件生成完整校验清单和单独的 Windows 校验清单。
 
@@ -121,7 +121,7 @@ foreach ($f in "pairs.bin","triples.bin") {
 }
 ```
 
-从旧版升级构建目录时，先运行一次 scripts/data.py 以生成 Windows 需要的 out/data/readings.tsv。交互复测见[操作与准确率记录](evaluation-016.md)。版权和修改说明见 [NOTICE](../NOTICE.md)。
+从旧版升级构建目录时，先运行一次 scripts/data.py 以生成 Windows 需要的 out/data/readings.tsv。交互复测见[操作与准确率记录](evaluation-017.md)。版权和修改说明见 [NOTICE](../NOTICE.md)。
 
 ## 可选复现离线整句模型
 
@@ -135,6 +135,19 @@ python scripts/association.py out/training
 Copy-Item out/training/association.bin data/association.bin -Force
 ```
 
-首先在空目录生成按字数分组的临时文件。随后训练前向 GRU，按轮输出检查点和最后一轮的 sentence.bin。0.1.6 发布使用第一轮 epoch-1.bin。最后用同一份字符编号表统计同句内有先后关系、间隔至少一个字的搭配。两轮的字表相同，请勿混用不同字表。CPU 训练可指定 --device cpu，耗时较长。模型训练设置固定随机种子，驱动、硬件和浮点计算顺序仍可能影响权重。发布包校验请以仓库里随版本提供的二进制文件为准。
+首先在空目录生成按字数分组的临时文件。随后训练前向 GRU，按轮输出检查点和最后一轮的 sentence.bin。0.1.6 和 0.1.7 发布使用第一轮 epoch-1.bin。最后用同一份字符编号表统计同句内有先后关系、间隔至少一个字的搭配。两轮的字表相同，请勿混用不同字表。CPU 训练可指定 --device cpu，耗时较长。模型训练设置固定随机种子，驱动、硬件和浮点计算顺序仍可能影响权重。发布包校验请以仓库里随版本提供的二进制文件为准。
 
-Windows 将两份数据嵌入程序。发布前运行 out/Checks.exe --require-model，避免开发构建缺模型时按兼容方式回退。Android 和 iOS 在加载词库时检查资源格式。完整测试需要同时准备 0.1.5 对照版本和 0.1.6 正式包。
+Windows 将两份数据嵌入程序。发布前运行 out/Checks.exe --require-model，避免开发构建缺模型时按兼容方式回退。Android 和 iOS 在加载词库时检查资源格式。完整测试需要同时准备 0.1.6 对照版本和 0.1.7 正式包。
+
+## 0.1.7 的可选数据生成
+
+正式构建可直接使用仓库内 data 文件。复做词频时，下载 [Jieba 0.42.1 的源代码压缩包](https://pypi.org/project/jieba/0.42.1/#files) 到 .cache，脚本核对摘要，仅读取其中的 dict.txt。复做短句表时额外安装 pypinyin 0.55.0。复做左右文模型时使用上文准备好的对话分片、相同字表及 PyTorch 环境，输出目录也会产生三个中途检查点。
+
+```powershell
+python scripts/usage.py .cache/jieba-0.42.1.tar.gz data/usage.bin
+python scripts/chat.py out/training --out data/chat.tsv
+python scripts/gap.py out/training out/gap.bin --device cuda
+Copy-Item out/gap.bin data/gap.bin -Force
+```
+
+Windows 复测使用 out/Checks.exe --require-model --require-chat，确保打包时包含短句表。Java 和 iOS 还会读取 usage.bin 和 gap.bin。模型训练和复测输入应当分开，普通安装不需要外部语料或机器学习框架。

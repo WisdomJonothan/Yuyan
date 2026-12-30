@@ -181,16 +181,15 @@ public class DailyReplay extends ReplayKeyboard {
         }
         click(commit);picks++;return true;
     }
-    private void run(String[] task){
-        begin();changes=erase=slides=scrolls=0;
-        type(task);measure();
-        String goal=task[2];
+    private int rank;
+    private String first;
+    boolean finish(String goal){
         TextView toggle=desc(keyboard,"展开候选");
         assertNotNull(goal,toggle);
         ViewGroup row=(ViewGroup)toggle.getParent();
         ViewGroup list=(ViewGroup)((HorizontalScrollView)row.getChildAt(0)).getChildAt(0);
-        int rank=0;
-        String first=((TextView)list.getChildAt(0)).getText().toString();
+        rank=0;
+        first=((TextView)list.getChildAt(0)).getText().toString();
         TextView direct=null;
         for(int i=0;i<list.getChildCount();i++){
             TextView option=(TextView)list.getChildAt(i);
@@ -211,6 +210,13 @@ public class DailyReplay extends ReplayKeyboard {
                 click(option);picks++;completed=true;
             }else completed=repair(first,goal);
         }
+        return completed;
+    }
+    private void run(String[] task){
+        begin();changes=erase=slides=scrolls=0;
+        type(task);measure();
+        String goal=task[2];
+        boolean completed=finish(goal);
         assertEquals(goal,completed?goal:"",ime.output.toString());
         assertEquals("untracked scroll",0,reveal);
         System.out.printf(Locale.ROOT,

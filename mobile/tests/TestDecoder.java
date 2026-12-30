@@ -246,6 +246,16 @@ public class TestDecoder {
             d.loadTriples(map("data/triples.bin"));
             d.loadSentence(map("data/sentence.bin"));
             d.loadAssociations(map("data/association.bin"));
+            d.loadGap(map("data/gap.bin"));
+            d.loadUsage(map("data/usage.bin"));
+            try{
+                d.loadUsage(ByteBuffer.allocate(12));
+                throw new AssertionError("Short usage table accepted");
+            }catch(java.io.IOException expected){}
+            try{
+                d.loadGap(ByteBuffer.allocate(32));
+                throw new AssertionError("Short gap model accepted");
+            }catch(java.io.IOException expected){}
             try{
                 d.loadAssociations(ByteBuffer.allocate(12));
                 throw new AssertionError("truncated associations accepted");

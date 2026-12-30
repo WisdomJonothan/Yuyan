@@ -194,7 +194,8 @@ public final class HomeActivity extends Activity {
             RadioButton choice=new RadioButton(this);
             Skin.Colors c=skin.colors(getResources().getConfiguration());
             choice.setId(View.generateViewId());choice.setText(skin.label);choice.setTextSize(16);
-            choice.setTextColor(c.ink);choice.setBackground(surface(c.base,12));
+            choice.setTextColor(c.ink);
+            choice.setBackground(skin.illustrated()?new Scenery(skin,true):surface(c.base,12));
             choice.setButtonTintList(android.content.res.ColorStateList.valueOf(c.accent));
             GradientDrawable swatch=surface(c.action,6);
             swatch.setBounds(0,0,dp(36),dp(24));choice.setCompoundDrawables(null,null,swatch,null);
@@ -212,6 +213,8 @@ public final class HomeActivity extends Activity {
         toggle(settings,"按键触感","haptic",true);
         toggle(settings,"本次运行记住选词","memory",true);
         toggle(settings,"上屏后联想","suggest",true);
+        toggle(settings,"聊天短句补全","chatHints",true);
+        text(settings,"输入 lszyaq 或九键 579927，点「续 路上注意安全」即可上屏。也可试试 woys 或 xiex。空格仍选首项，隐私模式下不提示。",14,INK,false,3);
         toggle(settings,"隐私模式","private",false);
         text(settings,"单手布局",15,INK,true,12);
         hands=append(settings,new RadioGroup(this),50,3);

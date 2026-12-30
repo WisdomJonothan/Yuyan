@@ -38,3 +38,34 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## 0.1.7 随包数据
+
+- gap.bin 是 scripts/gap.py 对上述两份对话分片自行训练的双向局部字符模型，使用与 sentence.bin 相同的字表、样本和许可。模型权重经量化。未包含第三方运行时。
+- chat.tsv 是用 scripts/chat.py 统计上述训练数据中高频出现的日常短语，经过字符、内容、频率过滤和复核后生成的公共短语及拼音索引。拼音标注工具 pypinyin 0.55.0 不随输入法分发。
+- usage.bin 使用 [Jieba 0.42.1](https://pypi.org/project/jieba/0.42.1/) 的 dict.txt 词频与词性，经过筛选、对数压缩及编码。处理代码见 scripts/usage.py。以下是[原许可](https://github.com/fxsjy/jieba/blob/master/LICENSE)。
+
+The MIT License (MIT)
+
+Copyright (c) 2013 Sun Junyi
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+## 0.1.7 外观素材
+
+公开版 assets/palace.jpg 为语燕使用 OpenAI 内置图像生成工具创作的红金水墨背景。星轨和竹笺在各端用绘图代码实现，像素燕子为项目原创图形。安装包未包含第三方游戏角色、截图或用户的本地壁纸。

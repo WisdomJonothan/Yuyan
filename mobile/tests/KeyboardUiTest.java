@@ -85,11 +85,12 @@ public final class KeyboardUiTest {
     private void press(String... labels){
         for(String s:labels){TextView key=find(keyboard,s);assertNotNull("Missing key "+s,key);assertTrue(key.performClick());}
     }
-    private void render(String name,String first)throws Exception{
-        keyboard.measure(View.MeasureSpec.makeMeasureSpec(786,View.MeasureSpec.EXACTLY),
-                         View.MeasureSpec.makeMeasureSpec(1688,View.MeasureSpec.AT_MOST));
-        keyboard.layout(0,0,786,keyboard.getMeasuredHeight());
-        android.graphics.Bitmap b=android.graphics.Bitmap.createBitmap(786,keyboard.getMeasuredHeight(),
+    private void render(String name,String first)throws Exception{render(name,first,786,1688);}
+    private void render(String name,String first,int width,int height)throws Exception{
+        keyboard.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
+                         View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.AT_MOST));
+        keyboard.layout(0,0,width,keyboard.getMeasuredHeight());
+        android.graphics.Bitmap b=android.graphics.Bitmap.createBitmap(width,keyboard.getMeasuredHeight(),
             android.graphics.Bitmap.Config.ARGB_8888);
         keyboard.draw(new android.graphics.Canvas(b));
         TextView v=find(keyboard,first);assertNotNull(v);
@@ -131,6 +132,90 @@ public final class KeyboardUiTest {
         ime.getSharedPreferences("settings",Context.MODE_PRIVATE).edit().putBoolean("learnWords",true).commit();
         input(InputType.TYPE_CLASS_TEXT);spell("zhengmingjintianqugongsi");press("改字","郑","记词","郑","明");
         render("remember-range","记住这个词");
+        input(InputType.TYPE_CLASS_TEXT);spell("woye");render("chat-hints","续 我也是");
+        press("×","九键");digits("579927");render("chat-nine","续 路上注意安全");
+    }
+    private void palette(Skin skin)throws Exception{
+        press("皮肤",skin.label,"完成");
+        if(skin!=Skin.PALACE)return;
+        Field image=field("palaceImage");
+        for(int i=0;i<160&&image.get(ime)==null;i++){
+            Thread.sleep(25);Shadows.shadowOf(Looper.getMainLooper()).idle();
+        }
+        assertNotNull("palace.jpg",image.get(ime));
+    }
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(sdk={35},qualifiers="zh-rCN-w393dp-h844dp-port-xhdpi")
+    public void illustratedThemes()throws Exception{
+        assertNull(field("palaceImage").get(ime));
+        for(Skin skin:new Skin[]{Skin.PALACE,Skin.PIXEL,Skin.BAMBOO}){
+            palette(skin);
+            String name=skin.name().toLowerCase(java.util.Locale.ROOT);
+            render(name+"-letters","编辑");
+            Object backdrop=keyboard.getBackground();
+            press("九键");digits("64426");
+            render(name+"-nine","你好");
+            assertSame("reuse artwork",backdrop,keyboard.getBackground());
+            press("×","26 键");
+        }
+        ime.getSharedPreferences("settings",Context.MODE_PRIVATE).edit().putInt("hand",2).commit();
+        input(InputType.TYPE_CLASS_TEXT);press("皮肤");
+        render("skin-picker-compact","键盘皮肤");
+        press("星轨","完成","九键");digits("64426");render("pixel-hand","你好");
+    }
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(sdk={35},qualifiers="zh-rCN-w844dp-h393dp-land-xhdpi")
+    public void illustratedLandscape()throws Exception{
+        for(Skin skin:new Skin[]{Skin.PALACE,Skin.PIXEL,Skin.BAMBOO}){
+            palette(skin);spell("nihao");
+            render(skin.name().toLowerCase(java.util.Locale.ROOT)+"-landscape","你好",1688,786);
+            press("×","九键");digits("64426");press("你好");
+            assertEquals("你好",ime.output.toString());ime.output.setLength(0);
+            input(InputType.TYPE_CLASS_TEXT);press("26 键");
+        }
+    }
+    @Test public void chatInitialsMixedAndPrefix()throws Exception{
+        ChatPhrases chat=(ChatPhrases)field("chat").get(ime);
+        assertNotNull("chat.tsv",chat);
+        for(String code:new String[]{"wys","woys","woye"}){
+            assertEquals("我也是",chat.suggest(code,"").get(0));
+            assertTrue(chat.suggest(Decoder.digits(code),"").size()<=2);
+            assertFalse(chat.suggest(code,"我也是").contains("我也是"));
+            assertTrue(chat.suggest(code,"").size()<=2);
+        }
+        assertEquals("路上注意安全",chat.suggest("579927","").get(0));
+        assertEquals("谢谢你",chat.suggest("9439","").get(0));
+        assertTrue(chat.suggest("wo","").isEmpty());
+        assertFalse(chat.suggest("woyeshi","").contains("我也是"));
+        for(boolean nine:new boolean[]{false,true}){
+            input(InputType.TYPE_CLASS_TEXT);
+            if(nine){press("九键");digits(Decoder.digits("lszyaq"));}
+            else spell("lszyaq");
+            ime.reject=true;press("续 路上注意安全");
+            assertEquals("",ime.output.toString());
+            assertEquals(nine?Decoder.digits("lszyaq"):"lszyaq",field("code").get(ime));
+            ime.reject=false;press("续 路上注意安全");
+            assertEquals("路上注意安全",ime.output.toString());
+            assertEquals("",field("code").get(ime));
+            ime.output.setLength(0);
+        }
+    }
+    @Test public void chatKeepsSpaceAndRespectsPrivacy()throws Exception{
+        String label="续 路上注意安全";
+        spell("lszyaq");
+        TextView stale=find(keyboard,label);assertNotNull(stale);
+        press("语燕  ·  空格");
+        assertNotEquals("路上注意安全",ime.output.toString());
+        String normal=ime.output.toString();
+        stale.performClick();assertEquals(normal,ime.output.toString());
+        android.content.SharedPreferences prefs=ime.getSharedPreferences("settings",Context.MODE_PRIVATE);
+        prefs.edit().putBoolean("chatHints",false).commit();
+        input(InputType.TYPE_CLASS_TEXT);spell("lszyaq");assertNull(find(keyboard,label));
+        prefs.edit().putBoolean("chatHints",true).putBoolean("private",true).commit();
+        input(InputType.TYPE_CLASS_TEXT);spell("lszyaq");assertNull(find(keyboard,label));
+        prefs.edit().putBoolean("private",false).commit();
+        ime.info.imeOptions=EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+        input(InputType.TYPE_CLASS_TEXT);spell("lszyaq");assertNull(find(keyboard,label));
     }
     @Test public void changeWordBoundaryAndKeepOtherWords()throws Exception{
         Decoder model=(Decoder)field("model").get(ime);
@@ -546,7 +631,7 @@ public final class KeyboardUiTest {
         p.edit().putBoolean("autoTheme",false).putBoolean("dark",true).commit();
         input(InputType.TYPE_CLASS_TEXT);assertEquals(Skin.DARK,Skin.read(p));
         int height=measureHeight();
-        for(Skin s:new Skin[]{Skin.VIOLET,Skin.LIGHT,Skin.CELADON,Skin.DARK,Skin.PEAKS,Skin.ORBIT,Skin.SYSTEM}){
+        for(Skin s:new Skin[]{Skin.VIOLET,Skin.LIGHT,Skin.CELADON,Skin.DARK,Skin.PEAKS,Skin.ORBIT,Skin.PALACE,Skin.PIXEL,Skin.BAMBOO,Skin.SYSTEM}){
             press("皮肤",s.label,"完成");assertEquals(s,Skin.read(p));
             input(InputType.TYPE_CLASS_TEXT);assertEquals(height,measureHeight());
             assertEquals(s.colors(keyboard.getResources().getConfiguration()).ink,find(keyboard,"a").getCurrentTextColor());

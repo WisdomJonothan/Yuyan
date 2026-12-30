@@ -30,6 +30,8 @@ public class YuyanIME extends InputMethodService {
     private Decoder.Correction correction;
     private Decoder model;
     private TermLexicon terms;
+    private ChatPhrases chat;
+    private int stripVersion;
     private PersonalWords learned;
     private Decoder.Word personal;
     private boolean suppressPersonal;
@@ -41,6 +43,8 @@ public class YuyanIME extends InputMethodService {
     private LinearLayout shell,board,body,strip,jumps;
     private String code="", filter="", previous="";
     private Skin skin,paintedSkin;
+    private Bitmap palaceImage;
+    private boolean palaceRequested;
     private int page=TYPE, bg,normal,aux,ink,quiet,mint,accent,actionKey,actionInk,keyHeight,caret;
     private boolean nine,chinese=true,upper,caps,secret,incognito,haptic,remember,suggest,dead,failed,expanded;
     private boolean numeric,landscape,forcedPrivate,asciiMarks;
@@ -53,6 +57,12 @@ public class YuyanIME extends InputMethodService {
         try(AssetFileDescriptor f=getAssets().openFd(name);
             FileInputStream stream=new FileInputStream(f.getFileDescriptor())){
             return stream.getChannel().map(FileChannel.MapMode.READ_ONLY,f.getStartOffset(),f.getLength());
+        }
+    }
+    private ChatPhrases loadChat(){
+        try{return new ChatPhrases(getAssets().open("chat.tsv"));}
+        catch(IOException e){
+            android.util.Log.w("Yuyan","Optional chat phrases unavailable",e);return null;
         }
     }
     private TermLexicon loadTerms() {
@@ -76,9 +86,12 @@ public class YuyanIME extends InputMethodService {
                 try{
                     loaded.loadSentence(map("sentence.bin"));
                     loaded.loadAssociations(map("association.bin"));
+                    loaded.loadGap(map("gap.bin"));
+                    loaded.loadUsage(map("usage.bin"));
                 }
                 catch(IOException e){android.util.Log.w("Yuyan","Optional sentence model unavailable",e);}
                 TermLexicon packs=loadTerms();
+                ChatPhrases hints=loadChat();
                 for(char digit='2';digit<='9';digit++)loaded.lookup(String.valueOf(digit),"","");
                 Map<String,String[]> extra=new HashMap<>();
                 try(BufferedReader reader=new BufferedReader(new InputStreamReader(getAssets().open("symbols.tsv"),StandardCharsets.UTF_8))){
@@ -88,7 +101,7 @@ public class YuyanIME extends InputMethodService {
                         if(!s.startsWith("#")&&a.length>1)extra.put(a[0],Arrays.copyOfRange(a,1,a.length));
                     }
                 }
-                handler.post(()->{if(!dead){model=loaded;terms=packs;symbols.putAll(extra);refresh();}});
+                handler.post(()->{if(!dead){model=loaded;terms=packs;chat=hints;symbols.putAll(extra);refresh();}});
             }catch(IOException|RuntimeException e){
                 android.util.Log.w("Yuyan","Packaged lexicon unavailable",e);
                 handler.post(()->{failed=true;if(!dead)refresh();});
@@ -239,10 +252,28 @@ public class YuyanIME extends InputMethodService {
     private void hand(int value){
         hand=value;prefs.edit().putInt("hand",value).apply();refresh();
     }
+    private void loadPalaceImage(){
+        if(palaceRequested || dead)return;
+        palaceRequested=true;
+        loader.execute(()->{
+            try(InputStream stream=getAssets().open("palace.jpg")){
+                Bitmap photo=BitmapFactory.decodeStream(stream);
+                if(photo==null)return;
+                handler.post(()->{
+                    if(dead)return;
+                    palaceImage=photo;
+                    if(skin==Skin.PALACE && shell!=null)shell.setBackground(new Scenery(skin,false,photo));
+                });
+            }catch(IOException e){
+                android.util.Log.w("Yuyan","Using the drawn palace background",e);
+            }
+        });
+    }
     private void positionBoard(){
         if(skin.illustrated()){
+            if(skin==Skin.PALACE)loadPalaceImage();
             if(paintedSkin!=skin || !(shell.getBackground() instanceof Scenery))
-                shell.setBackground(new Scenery(skin,false));
+                shell.setBackground(new Scenery(skin,false,palaceImage));
         }else shell.setBackgroundColor(bg);
         paintedSkin=skin;
         shell.removeAllViews();
@@ -343,11 +374,30 @@ public class YuyanIME extends InputMethodService {
                 }else if(surface==aux){
                     top=night?0xee24284f:0xe9dae9d9;base=night?0xe01f213f:0xddafcec6;
                 }else if(surface!=normal){top=base=surface;}
+                if(skin==Skin.PALACE){
+                    edge=0xa3dcae65;
+                    if(surface==actionKey){top=0xffffe5a2;base=0xffe8b35d;edge=0xffffecad;}
+                    else if(surface==normal){top=0x999f2836;base=0x9e651424;}
+                    else if(surface==aux){top=0xbf671727;base=0xda400b18;}
+                }else if(skin==Skin.PIXEL){
+                    edge=0xc47c85f7;
+                    if(surface==actionKey){top=0xff95fff0;base=0xff44d8ec;edge=0xffbdfff3;}
+                    else if(surface==normal){top=0xe2483b90;base=0xd5202057;}
+                    else if(surface==aux){top=0xee242657;base=0xec111431;edge=0xb74cc8e9;}
+                }else if(skin==Skin.BAMBOO){
+                    edge=0x90738c67;
+                    if(surface==actionKey){top=0xff36745c;base=0xff154732;edge=0xff28533f;}
+                    else if(surface==normal){top=0xeafffef3;base=0xcdfdf5da;}
+                    else if(surface==aux){top=0xe7e3ead6;base=0xe2c0d2ae;}
+                }
                 GradientDrawable cap=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{top,base});
-                cap.setCornerRadius(dp(9));cap.setStroke(Math.max(1,dp(.6f)),edge);
+                cap.setCornerRadius(dp(skin==Skin.PIXEL?2:skin==Skin.PALACE?6:9));
+                cap.setStroke(Math.max(1,dp(skin==Skin.PIXEL?1:.6f)),edge);
                 tile=cap;
             }
         }
+        if(surface==bg && (skin==Skin.PALACE || skin==Skin.PIXEL))
+            v.setShadowLayer(dp(1),0,dp(.5f),skin==Skin.PIXEL?0xff0b0d2e:0xff450616);
         v.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(ripple),tile,
             skin.illustrated() && surface==bg?fill(Color.WHITE,8):null));
         v.setContentDescription(label);
@@ -356,6 +406,7 @@ public class YuyanIME extends InputMethodService {
     private void tick(View v){if(haptic)v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);}
     private TextView key(LinearLayout l,String title,float weight,float size,int color,Runnable action){
         TextView v=button(title,size,color==actionKey?actionInk:ink,color,action);
+        if(skin==Skin.PIXEL && color==normal)v.setTypeface(Typeface.MONOSPACE,Typeface.BOLD);
         if(title.length()>1)v.setAutoSizeTextTypeUniformWithConfiguration(11,(int)size,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         // Visual gaps belong to the button itself so touches between
         // neighbouring keycaps still resolve to one of the keys.
@@ -506,8 +557,37 @@ public class YuyanIME extends InputMethodService {
             drawStrip();if(expanded)drawKeys();return true;
         });
     }
+    // Chat completions have their own buttons. They do not displace ordinary
+    // candidates, bind to space, pin a phrase or teach a partial spelling.
+    private void chatButtons(LinearLayout pre){
+        if(chat==null || !active || secret || incognito || expanded || code.length()<3 || caret!=code.length()
+                || repairs!=null || revised!=null || correction!=null || personal!=null || !filter.isEmpty()
+                || code.indexOf('\'')>=0 || !prefs.getBoolean("chatHints",true)
+                || (nine?digitPhrases.containsKey(code):shortcut()!=null))return;
+        String first=choices.isEmpty()?"":choices.get(0).text;
+        int width=getResources().getConfiguration().screenWidthDp;
+        if(hand!=0)width=Math.min(width-46,348);
+        // Reserve space for the raw spelling, correction and cancel buttons.
+        int available=dp(width-99-Math.max(80,Math.min(155,28+code.length()*9)));
+        int version=stripVersion;
+        for(String phrase:chat.suggest(code,first)){
+            TextView hint=button("续 "+phrase,14,ink,mint,()->{
+                if(version!=stripVersion || !active || secret || incognito || code.isEmpty()
+                        || prefs.getBoolean("private",false) || !prefs.getBoolean("chatHints",true)
+                        || !commit(phrase))return;
+                clearRepairs();consumePrefix(code.length());drawStrip();
+            });
+            int space=(int)Math.ceil(hint.getPaint().measureText(hint.getText().toString()))+dp(16);
+            if(space>available)break;
+            available-=space;
+            hint.setContentDescription("补全为 "+phrase);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(space-dp(4),-1);
+            lp.setMargins(dp(4),dp(2),0,dp(2));pre.addView(hint,lp);
+        }
+    }
     private void drawStrip(){
         if(strip==null)return;
+        stripVersion++;
         strip.removeAllViews();choices.clear();jumps=null;personal=null;
         // Keep the key rows in one place as composition starts and ends.
         int header=landscape?28:36, height=landscape?40:48;
@@ -597,6 +677,7 @@ public class YuyanIME extends InputMethodService {
                 restore.setContentDescription("本次不应用已记住的词");
                 pre.addView(restore,new LinearLayout.LayoutParams(dp(84),-1));
             }
+            if(pinned.isEmpty())chatButtons(pre);
             boolean canEdit=!choices.isEmpty() && (WordEditor.supports(code,choices.get(0))
                     || (nine && code.length()>=4 && !choices.get(0).abbreviated && choices.get(0).used==code.length()));
             if(!secret && model!=null && (editing==null || !editing.naming) && code.indexOf('\'')<0 &&
@@ -851,10 +932,12 @@ public class YuyanIME extends InputMethodService {
     }
     private void skins(){
         LinearLayout line=null;
-        Skin[] options={Skin.PEAKS,Skin.ORBIT,Skin.CELADON,Skin.VIOLET,Skin.LIGHT,Skin.DARK,Skin.SYSTEM};
+        // Preserve four rows even with a compact or one-handed keyboard.
+        Skin[] options={Skin.PALACE,Skin.PIXEL,Skin.BAMBOO,Skin.PEAKS,Skin.ORBIT,Skin.CELADON,
+                Skin.VIOLET,Skin.LIGHT,Skin.DARK,Skin.SYSTEM};
         for(int i=0;i<options.length;i++){
             Skin option=options[i];
-            if(i%2==0)line=row(body,keyHeight);
+            if(i%3==0)line=row(body,keyHeight);
             Skin.Colors c=option.colors(getResources().getConfiguration());
             TextView swatch=key(line,option.label,1,16,c.key,()->{
                 option.save(prefs);readSettings();refresh();
@@ -865,7 +948,7 @@ public class YuyanIME extends InputMethodService {
             GradientDrawable tile=fill(c.key,10);
             if(option==skin){
                 tile.setStroke(dp(2),c.action);
-                swatch.setText("✓  "+option.label);
+                swatch.setText("✓ "+option.label);
                 swatch.setTypeface(Typeface.DEFAULT_BOLD);
             }
             if(option.illustrated()){
@@ -880,16 +963,16 @@ public class YuyanIME extends InputMethodService {
                 });
                 swatch.setClipToOutline(true);
                 swatch.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
-                swatch.setPadding(dp(16),0,0,0);
+                swatch.setPadding(dp(9),0,0,0);
                 LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)swatch.getLayoutParams();
                 lp.setMargins(dp(4),dp(3),dp(4),dp(3));
             }else{
                 GradientDrawable circle=fill(c.action,12);
-                circle.setBounds(0,0,dp(14),dp(14));
-                swatch.setCompoundDrawablePadding(dp(7));
+                circle.setBounds(0,0,dp(10),dp(10));
+                swatch.setCompoundDrawablePadding(dp(4));
                 swatch.setCompoundDrawables(circle,null,null,null);
                 swatch.setBackground(new InsetDrawable(tile,dp(4),dp(3),dp(4),dp(3)));
-                swatch.setPadding(dp(16),0,dp(16),0);
+                swatch.setPadding(dp(9),0,dp(8),0);
             }
         }
         key(line,"完成",1,16,actionKey,()->openPage(SKINS));

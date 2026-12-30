@@ -12,6 +12,8 @@ namespace Yuyan;
 internal sealed class SentenceRecall
 {
     private static readonly Dictionary<string,string> readings=new(StringComparer.Ordinal);
+    private static readonly Dictionary<string,HashSet<char>> prefixes=new(StringComparer.Ordinal);
+    private static readonly List<int[]> spellings=new() {new int[27]};
     private readonly Lexicon lexicon=Lexicon.Instance;
     private readonly Collocations language=Collocations.Shared;
     static SentenceRecall()
@@ -22,7 +24,25 @@ internal sealed class SentenceRecall
         while((line=reader.ReadLine())!=null)
         {
             var parts=line.Split('\t');
-            if(parts.Length==2)readings.Add(parts[0],parts[1]);
+            if(parts.Length!=2)continue;
+            readings.Add(parts[0],parts[1]);
+            int node=0;
+            foreach(char c in parts[0])
+            {
+                if(spellings[node][c-'a']==0)
+                {
+                    spellings[node][c-'a']=spellings.Count;
+                    spellings.Add(new int[27]);
+                }
+                node=spellings[node][c-'a'];
+            }
+            spellings[node][26]=1;
+            for(int i=1;i<parts[0].Length;i++)
+            {
+                string partial=parts[0].Substring(0,i);
+                if(!prefixes.TryGetValue(partial,out var letters))prefixes.Add(partial,letters=new());
+                letters.UnionWith(parts[1]);
+            }
         }
     }
 
@@ -52,6 +72,15 @@ internal sealed class SentenceRecall
                 return false;
         return true;
     }
+
+    internal static bool Matches(string unit,char c)=>
+        readings.TryGetValue(unit,out string letters) && letters.IndexOf(c)>=0;
+    internal static bool FullSyllable(string unit)=>readings.ContainsKey(unit);
+    internal static int Branch(int node,char c)=>c>='a' && c<='z' ? spellings[node][c-'a'] : 0;
+    internal static bool Terminal(int node)=>spellings[node][26]!=0;
+
+    internal static char Ending(string unit,char a,char b)=>
+        prefixes.TryGetValue(unit,out var letters) ? Collocations.Shared.Ending(a,b,letters.Contains) : '\0';
 
     // Reuse exactly matched triples during this composition only.
     // A collision just replaces one entry. All keys use a nonzero c.
@@ -103,14 +132,15 @@ internal sealed class SentenceRecall
     private void Recheck(List<Choice> result,string[] parts)
     {
         string head=result[0].Text;
-        if(scorer==null || head.Length<5)return;
-        int best=0;
-        double improvement=3,baseline=double.NaN,prior=double.NaN,related=0;
+        if(scorer==null || head.Length<4)return;
+        int best=0,alternate=0;
+        double improvement=3,reserve=2.25,baseline=double.NaN,prior=double.NaN,related=0;
         for(int i=1;i<Math.Min(Engine.PageSize,result.Count);i++)
         {
             var item=result[i];
-            if(item.Index!=Choice.Variant && item.Index!=Choice.Sentence)continue;
+            if(item.Index<0 && item.Index!=Choice.Variant && item.Index!=Choice.Sentence)continue;
             string text=item.Text;
+            if(text.Length!=head.Length || !text.All(Prediction.Han))continue;
             int first=0,last=head.Length-1;
             while(first<head.Length && head[first]==text[first])first++;
             if(first==head.Length)continue;
@@ -128,7 +158,8 @@ internal sealed class SentenceRecall
             }
             // Avoid destroying an established word. A one-character
             // change can also turn a name into a more frequent homophone.
-            if(before>10000 && after*4.0<before)continue;
+            bool weaker=before>10000 && after*4.0<before;
+            if(weaker && (first!=last || after*16.0<=before))continue;
             if(first==last && (before>0 && after==0 || before>50000 && after>2.0*before))continue;
             if(double.IsNaN(prior))
             {
@@ -137,14 +168,22 @@ internal sealed class SentenceRecall
             }
             double gain=language.Score(text)-prior;
             double context=SentenceModel.Shared.Association(text)-related;
-            if(gain+.6*context<2.5)continue;
+            double support=gain+.6*context;
+            bool strong=!weaker && support>=2.5;
+            // An extra chance for a spelling supported by both models.
+            // Changing two characters or breaking a frequent pair needs
+            // positive local evidence even when the sentence score is high.
+            if(!strong && (support<1 || gain<0 || (first!=last || weaker) && gain<1.5))continue;
             if(before>10000 && after>5.0*before && gain<3)continue;
             if(double.IsNaN(baseline))baseline=scorer.Score(head);
             double delta=scorer.Score(text)-baseline;
-            if(delta<1)continue;
+            if(delta<.75)continue;
             double score=.35*(delta+gain)+.6*context-.1*Math.Max(0,i-1);
-            if(score>improvement){ improvement=score;best=i; }
+            if(strong && delta>=1 && score>improvement){ improvement=score;best=i; }
+            if(score>reserve && gain>=0 && (first==last || gain>=1.5 && (before==0 || after>0)))
+            {reserve=score;alternate=i;}
         }
+        if(best==0)best=alternate;
         if(best==0)return;
         var promoted=result[best];
         result.RemoveAt(best);

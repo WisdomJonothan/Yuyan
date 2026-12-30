@@ -17,7 +17,9 @@ def digest(s):
     return hashlib.sha256(s.encode("utf8")).hexdigest()
 
 def generate(freeze,extra=False,release=False,validation=False,long_sentences=False,long_check=False,
-             recall=False,messages=False,sentence=False,chat=False):
+             recall=False,messages=False,sentence=False,chat=False,rank=False,talk=False,strict=False):
+    if rank or strict:sentence=True
+    if talk:chat=True
     if sentence:recall=True
     if chat:messages=True
     CACHE.mkdir(parents=True,exist_ok=True)
@@ -34,7 +36,7 @@ def generate(freeze,extra=False,release=False,validation=False,long_sentences=Fa
         # weights are a proxy, not a human annotation of the whole sentence.
         for char,values in weights.items():
             main=max(values,key=values.get)
-            if values[main]*100>=98*sum(values.values()):
+            if values[main]*100>=(80 if rank else 98)*sum(values.values()):
                 sounds[char]={main}
         long_sentences=not messages
     path=CACHE/SOURCE.rsplit("/",1)[-1]
@@ -58,10 +60,15 @@ def generate(freeze,extra=False,release=False,validation=False,long_sentences=Fa
     if messages:name="tatoeba-messages"
     if sentence:name="tatoeba-sentence"
     if chat:name="tatoeba-chat"
+    if rank:name="tatoeba-rank"
+    if strict:name="tatoeba-strict"
+    if talk:name="tatoeba-talk"
     ids=ROOT/"tests"/(name+".ids")
     count=400 if long_sentences else 1000 if release or validation else 500 if extra else 250
     if long_check or recall:count=1500
     if messages or sentence:count=1000
+    if strict:count=138
+    if rank:count=900
     if freeze:
         if ids.exists():raise FileExistsError("The evaluation set is already frozen.")
         if extra or release or validation or long_sentences or messages:
@@ -80,7 +87,10 @@ def generate(freeze,extra=False,release=False,validation=False,long_sentences=Fa
                           ("","-extra","-release","-014","-long","-long-check")]
             if sentence or chat:
                 previous+=["tatoeba-recall.ids","tatoeba-messages.ids"]
-            if chat:previous.append("tatoeba-sentence.ids")
+            if chat or rank or strict:previous.append("tatoeba-sentence.ids")
+            if rank or talk or strict:previous.append("tatoeba-chat.ids")
+            if rank or talk:previous.append("tatoeba-strict.ids")
+            if rank:previous.append("tatoeba-talk.ids")
             for prior in previous:
                 for row in (ROOT/"tests"/prior).read_text(encoding="ascii").splitlines():
                     k,h=row.split()
@@ -131,6 +141,9 @@ if __name__=="__main__":
     group.add_argument("--messages",action="store_true",help="Use the 1,000 new short sentences for v0.1.5")
     group.add_argument("--sentence",action="store_true",help="Use the 1,000 new long sentences for v0.1.6")
     group.add_argument("--chat",action="store_true",help="Use the 1,000 new short sentences for v0.1.6")
+    group.add_argument("--strict",action="store_true",help="Remaining 138 long inputs using the original reading threshold")
+    group.add_argument("--rank",action="store_true",help="900 new long sentences with a broader reading threshold")
+    group.add_argument("--talk",action="store_true",help="1,000 new short sentences for v0.1.7")
     args=p.parse_args()
     generate(args.freeze,args.extra,args.release_sample,args.validation,args.long,args.long_check,
-             args.recall,args.messages,args.sentence,args.chat)
+             args.recall,args.messages,args.sentence,args.chat,args.rank,args.talk,args.strict)

@@ -19,6 +19,49 @@ final class SentenceModel {
     private int used;
     private static final int COMMON=2560;
     private ByteBuffer associations;
+    private static final int D=96;
+    private static final class Gap {
+        final float[] offset=new float[V],scale=new float[V];
+        final byte[] rows=new byte[5*V*D];
+    }
+    private Gap gap;
+    void loadGap(ByteBuffer bytes) throws IOException {
+        ByteBuffer b=bytes.slice().order(ByteOrder.LITTLE_ENDIAN);
+        if(b.remaining()!=16+V*(10+5*D)||b.getInt()!=0x31475959||b.getInt()!=V||b.getInt()!=D||b.getInt()!=32)
+            throw new IOException("Bad gap model header");
+        for(int i=0;i<V;i++){
+            char c=b.getChar();
+            if(i<3?c!=i:ids[c]!=i)throw new IOException("Mismatched gap alphabet");
+        }
+        Gap g=new Gap();
+        read(b,g.offset,false);read(b,g.scale,true);b.get(g.rows);
+        gap=g;
+    }
+    boolean hasGap(){return gap!=null;}
+    // Independent of the path's word boundaries. Score the missing middle
+    // character from its actual neighbours on both sides, without a softmax.
+    double gap(char a,char b,char c,char d,char e){
+        int x=ids[c];
+        if(x==0)return -12;
+        int l2=(a==1?1:ids[a])*D,l1=(V+(b==1?1:ids[b]))*D;
+        int r1=(2*V+(d==2?2:ids[d]))*D,r2=(3*V+(e==2?2:ids[e]))*D;
+        int out=(4*V+x)*D,s=0;
+        byte[] rows=gap.rows;
+        for(int k=0;k<D;k++){
+            int h=rows[l2+k]+rows[l1+k]+rows[r1+k]+rows[r2+k];
+            s+=Math.min(32,Math.max(-32,h))*rows[out+k];
+        }
+        return gap.offset[x]+s*(double)gap.scale[x]/32;
+    }
+    double gapScore(String s){
+        if(gap==null)return 0;
+        int n=s.length();
+        double result=0;
+        for(int i=0;i<n;i++)
+            result+=gap(i<2?1:s.charAt(i-2),i<1?1:s.charAt(i-1),s.charAt(i),
+                        i+1>=n?2:s.charAt(i+1),i+2>=n?2:s.charAt(i+2));
+        return result;
+    }
 
     SentenceModel(ByteBuffer bytes) throws IOException {
         ByteBuffer b=bytes.asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN);

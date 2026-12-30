@@ -62,4 +62,42 @@ internal sealed class Collocations
         }
         return score;
     }
+
+    // Search the existing sorted table for the most likely next character
+    // after a pair. Estimate P(c|ab) from P(c|b) and the stored triple lift.
+    // End-of-utterance evidence favours complete responses over fragments.
+    internal char Ending(char a,char b,Func<char,bool> allowed=null)
+    {
+        uint prefix=(uint)b<<16;
+        int lo=BitConverter.ToInt32(triples,8+4*a), stop=BitConverter.ToInt32(triples,12+4*a);
+        int hi=stop;
+        while(lo<hi)
+        {
+            int mid=(lo+hi)>>1;
+            if(BitConverter.ToUInt32(triples,Start+5*mid)<prefix)lo=mid+1;
+            else hi=mid;
+        }
+        int best=allowed==null ? -108 : -196;
+        char result='\0';
+        for(int i=lo;i<Math.Min(stop,lo+256);i++)
+        {
+            int pos=Start+5*i;
+            uint code=BitConverter.ToUInt32(triples,pos);
+            if(code>>16!=b)break;
+            char c=(char)code;
+            if(!Prediction.Han(c) || allowed!=null && !allowed(c))continue;
+            int index=Locate(pairs,4,b,c);
+            if(index<0)continue;
+            int probability=triples[pos+4]-2*pairs[index+2];
+            if(probability<best)continue;
+            int end=Locate(pairs,4,c,2);
+            if(end<0)continue;
+            int bonus=Locate(triples,5,b,((uint)c<<16)|2);
+            int ending=(bonus>=0 ? triples[bonus+4]/2 : 0)-pairs[end+2];
+            if(allowed==null && ending < -32)continue;
+            int score=probability+ending;
+            if(score>best){best=score;result=c;}
+        }
+        return result;
+    }
 }

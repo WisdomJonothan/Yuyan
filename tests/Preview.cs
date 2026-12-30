@@ -49,7 +49,7 @@ internal static class Preview
         Press("恢复默认外观");
         if (opts.CandidateSkin!="system" || opts.CandidateSize!=16 || opts.Vertical || saves!=4)
             throw new InvalidOperationException("Appearance reset");
-        foreach (string label in new[] { "云岫", "星湾" })
+        foreach (string label in new[] { "云岫", "星湾", "丹阙", "星轨", "竹笺" })
         {
             widgets.OfType<RadioButton>().Single(b=>b.AccessibleName==label).Checked=true;
             Application.DoEvents();
@@ -80,7 +80,7 @@ internal static class Preview
         e.SetCode("huifu"); Popup("candidate");
         opts.CandidateSkin="dark"; Popup("candidate-dark");
         opts.CandidateSkin="celadon"; Popup("candidate-celadon");
-        foreach (string skin in new[]{ "peaks", "orbit" })
+        foreach (string skin in new[]{ "peaks", "orbit", "palace", "pixel", "bamboo" })
         {
             opts.CandidateSkin=skin;
             Popup("candidate-"+skin);
@@ -105,6 +105,9 @@ internal static class Preview
         opts.CandidateSkin="orbit";
         e.SetCode("womenxuyaozaitaolunyixia"); Popup("variants");
         opts.CandidateSkin="light";
+        e.SetCode("xie");Popup("chat");
+        e.SetCode("womasahngdao");Popup("typo");
+        e.SetCode("mtj");Popup("initials");
         e.SetCode("tabatademimigaosulewo");e.Click(Engine.EditPickBase); Popup("multiple");
         e.Reset();e.SetCode("liming");e.Handle(Keys.D2);
         e.SetCode("wozhengzaidengliminghuijia"); Popup("preferred");
