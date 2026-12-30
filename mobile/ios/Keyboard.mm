@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import <dispatch/dispatch.h>
 #include "Editing.hpp"
 #include "Chat.hpp"
 #include <memory>
@@ -13,9 +14,9 @@ static NSData *asset(NSString *name) {
 struct YYPalette {
     unsigned board,key,modifier,ink,accent,accentInk=0xffffff;
 };
-static constexpr NSInteger YYCloud=5,YYBay=6,YYPalace=7,YYOrbit=8,YYBamboo=9;
+static constexpr NSInteger YYCloud=5,YYBay=6,YYPalace=7,YYOrbit=8,YYBamboo=9,YYMist=10;
 static NSArray<NSString *> *skinNames() {
-    return @[@"跟随系统",@"浅色",@"深色",@"青瓷",@"暮紫",@"云岫",@"星湾",@"丹阙",@"星轨",@"竹笺"];
+    return @[@"跟随系统",@"浅色",@"深色",@"青瓷",@"暮紫",@"云岫",@"星湾",@"丹阙",@"星轨",@"竹笺",@"烟汀"];
 }
 static YYPalette colors(NSInteger skin,UITraitCollection *traits) {
     static constexpr YYPalette schemes[]={
@@ -25,11 +26,12 @@ static YYPalette colors(NSInteger skin,UITraitCollection *traits) {
         {0x241f33,0x453a57,0x332c45,0xfff6ff,0x7950ac},
         {0xfff7e7,0xfffdf3,0xd4ede1,0x103c36,0x116354},
         {0x161936,0x273466,0x202949,0xf0efff,0xc2cbff,0x172145},
-        {0x4b0d1c,0x8c2431,0x591423,0xfff3d6,0xf4cc78,0x4f111a},
+        {0x30272a,0x4d3b3d,0x352a2e,0xf4ece2,0xd4b694,0x302527},
         {0x0c1031,0x342b73,0x171940,0xf7f7ff,0x66f1ec,0x101739},
-        {0xf5ecd3,0xfffbea,0xd4dfc4,0x193f34,0x245c46,0xfffbe8}
+        {0xf5ecd3,0xfffbea,0xd4dfc4,0x193f34,0x245c46,0xfffbe8},
+        {0x262729,0x3d3f3e,0x2d3031,0xf1ece2,0xd9c6a7,0x262729}
     };
-    if(skin<=0 || skin>YYBamboo)skin=traits.userInterfaceStyle==UIUserInterfaceStyleDark?2:1;
+    if(skin<=0 || skin>YYMist)skin=traits.userInterfaceStyle==UIUserInterfaceStyleDark?2:1;
     return schemes[skin-1];
 }
 static UIColor *rgb(unsigned value) {
@@ -315,16 +317,19 @@ static void bamboo(const YYBrush &p){
     p.move(x+2,y+17);p.line(x+2,y+2);p.line(x+22,y+2);
     p.line(x+22,y+24);p.line(x+2,y+24);p.line(x+2,y+20);p.stroke(0xfff4d6,.92,.85);
 }
-static UIImage *palaceImage(){
-    NSData *bytes=asset(@"palace.jpg");
+static bool paintedSkin(NSInteger skin){return skin==YYPalace || skin==YYMist;}
+static UIImage *painting(NSInteger skin){
+    if(!paintedSkin(skin))return nil;
+    NSData *bytes=asset(skin==YYMist?@"mist.jpg":@"palace.jpg");
     return bytes.length?[UIImage imageWithData:bytes]:nil;
 }
-// Keep the painted sun round, the pine on the left and the cloud border
-// visible. Only the middle of the landscape stretches to fill extra space.
-static void paintPalace(CGContextRef ctx,CGSize size,UIImage *paper){
+// Preserve the pine, moon and boat. Only the centre stretches to fill space.
+static void paintLandscape(CGContextRef ctx,CGSize size,UIImage *paper,BOOL silk){
     CGFloat w=size.width,h=size.height;
     if(!paper || paper.size.width<=0 || paper.size.height<=0){
-        wash(ctx,0,h,0x741125,0xb53630);return;
+        if(silk)wash(ctx,0,h,0x645b4e,0x262729);
+        else wash(ctx,0,h,0x644549,0x30272a);
+        return;
     }
     CGFloat aspect=paper.size.width/paper.size.height;
     BOOL tall=w/h<aspect;
@@ -341,13 +346,22 @@ static void paintPalace(CGContextRef ctx,CGSize size,UIImage *paper){
     draw(0,first,0,first/a);
     draw(first,last,first-a*middle,middle);
     draw(last,length,length-(length-last)/(1-b),(length-last)/(1-b));
+    if(!silk){
+        // Reduce the saturation of the red painting in the cached background.
+        CGContextSaveGState(ctx);
+        CGContextSetBlendMode(ctx,kCGBlendModeSaturation);
+        [[UIColor.whiteColor colorWithAlphaComponent:.62] setFill];
+        CGContextFillRect(ctx,CGRectMake(0,0,w,h));
+        CGContextRestoreGState(ctx);
+    }
 }
 static void scene(CGContextRef ctx,CGSize size,NSInteger skin,UIImage *paper,BOOL preview){
     CGFloat w=size.width,h=size.height;
     if(w<=0 || h<=0)return;
-    if(skin==YYPalace){
-        paintPalace(ctx,size,paper);
-        wash(ctx,0,h,0x300616,0x350919,.24,.34);
+    if(paintedSkin(skin)){
+        paintLandscape(ctx,size,paper,skin==YYMist);
+        if(skin==YYMist)wash(ctx,0,h,0x202224,0x262729,.23,.08);
+        else wash(ctx,0,h,0x25191d,0x302024,.36,.22);
     }else if(skin==YYOrbit || skin==YYBamboo){
         CGFloat s=preview?.36:1;
         CGContextSaveGState(ctx);CGContextScaleCTM(ctx,s,s);
@@ -371,11 +385,11 @@ static void scene(CGContextRef ctx,CGSize size,NSInteger skin,UIImage *paper,BOO
 static UIImage *capImage(YYPalette palette,NSInteger kind,BOOL solid,NSInteger skin) {
     UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(30,30)];
     UIImage *tile=[renderer imageWithActions:^(UIGraphicsImageRendererContext *surface){
-        BOOL pixel=skin==YYOrbit,lacquer=skin==YYPalace,leaf=skin==YYBamboo,night=skin==YYBay;
+        BOOL pixel=skin==YYOrbit,painted=paintedSkin(skin),leaf=skin==YYBamboo,night=skin==YYBay;
         UIBezierPath *path=[UIBezierPath bezierPathWithRoundedRect:CGRectMake(.4,.4,29.2,29.2)
-                                                     cornerRadius:pixel?2:leaf?6:9];
+                                                     cornerRadius:pixel?2:leaf || painted?6:9];
         unsigned color=kind==2?palette.accent:kind==1?palette.modifier:palette.key;
-        CGFloat alpha=solid || kind==2?1.:lacquer?.67:pixel || leaf?.76:night?.79:.69;
+        CGFloat alpha=solid || kind==2?1.:painted?(kind==1?.86:.73):pixel || leaf?.76:night?.79:.69;
         [[rgb(color) colorWithAlphaComponent:alpha] setFill];[path fill];
         [path addClip];
         if(pixel){
@@ -384,14 +398,15 @@ static UIImage *capImage(YYPalette palette,NSInteger kind,BOOL solid,NSInteger s
             tile.rect(0,27,30,3,0x0b113e,.52);
             tile.rect(2,2,2,2,0xcffffd,.82);
             tile.rect(26,25,2,2,0x77f4ff,.8);
+        }else if(painted){
+            wash(surface.CGContext,0,10,0xf1ece2,0xf1ece2,kind==2?.12:.044,0);
+            wash(surface.CGContext,21,30,0x211c1c,0x211c1c,0,.065);
         }else{
-            wash(surface.CGContext,0,10,lacquer?0xffda96:0xffffff,0xffffff,
-                 kind==2?.16:night || lacquer?.08:.32,0);
-            if(lacquer)wash(surface.CGContext,21,30,0x33000d,0x33000d,0,.16);
+            wash(surface.CGContext,0,10,0xffffff,0xffffff,kind==2?.16:night?.08:.32,0);
         }
-        UIColor *edge=lacquer?rgb(0xffd685):pixel?rgb(0x85edff):leaf?rgb(0x3b7052):UIColor.whiteColor;
-        [[edge colorWithAlphaComponent:lacquer?.54:pixel?.38:leaf?.32:night?.29:.78] setStroke];
-        path.lineWidth=leaf?1.:1.35;[path stroke];
+        UIColor *edge=painted?rgb(skin==YYMist?0xded8c9:0xd6b894):pixel?rgb(0x85edff):leaf?rgb(0x3b7052):UIColor.whiteColor;
+        [[edge colorWithAlphaComponent:painted?.24:pixel?.38:leaf?.32:night?.29:.78] setStroke];
+        path.lineWidth=leaf || painted?1.:1.35;[path stroke];
     }];
     return [tile resizableImageWithCapInsets:UIEdgeInsetsMake(11,11,11,11) resizingMode:UIImageResizingModeStretch];
 }
@@ -427,7 +442,9 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     UIStackView *_strip,*_body;
     YYLandscape *_scene;
     NSArray<UIImage *> *_capImages;
-    UIImage *_swatches[YYBamboo-YYCloud+1];
+    UIImage *_swatches[YYMist-YYCloud+1];
+    UIImage *_paintings[2];
+    BOOL _requested[2];
     UIButton *_reading;
     NSLayoutConstraint *_height;
     YYPage _page;
@@ -557,7 +574,36 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
 - (void)didReceiveMemoryWarning {
     [super didReceiveMemoryWarning];
     for(auto &image:_swatches)image=nil;
+    for(int i=0;i<2;i++)if(_paintings[i] && _paintings[i]!=_scene.paper){
+        _paintings[i]=nil;_requested[i]=NO;
+    }
     if(_decoder) _decoder->releaseCache();
+}
+- (UIImage *)paperForSkin:(NSInteger)skin {
+    if(!paintedSkin(skin))return nil;
+    int slot=skin==YYMist?1:0;
+    if(_requested[slot])return _paintings[slot];
+    _requested[slot]=YES;
+    __weak YuyanKeyboard *weakSelf=self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        @autoreleasepool {
+            UIImage *raw=painting(skin);
+            if(!raw)return;
+            UIImage *paper=[raw imageByPreparingForDisplay]?:raw;
+            dispatch_async(dispatch_get_main_queue(),^{
+                YuyanKeyboard *keyboard=weakSelf;
+                if(!keyboard)return;
+                keyboard->_paintings[slot]=paper;
+                keyboard->_swatches[skin-YYCloud]=nil;
+                if(keyboard->_skin==skin){
+                    keyboard->_scene.paper=paper;
+                    [keyboard->_scene setNeedsDisplay];
+                }
+                if(keyboard->_page==YYSettings)[keyboard renderKeys];
+            });
+        }
+    });
+    return nil;
 }
 - (void)textDidChange:(id<UITextInput>)input {
     [super textDidChange:input];
@@ -623,7 +669,7 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     b.backgroundColor=kind==3?UIColor.clearColor:rgb(kind==2?c.accent:kind==1?c.modifier:c.key);
     if(_capImages && ![act hasPrefix:@"skin:"]) {
         if(kind==3){
-            b.backgroundColor=[rgb(c.board) colorWithAlphaComponent:_opaqueCaps?1:_skin==YYPalace?.68:.81];
+            b.backgroundColor=[rgb(c.board) colorWithAlphaComponent:_opaqueCaps?1:paintedSkin(_skin)?.72:.81];
         }else{
             b.backgroundColor=UIColor.clearColor;
             [b setBackgroundImage:_capImages[kind] forState:UIControlStateNormal];
@@ -867,7 +913,7 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
                 auto &sampleImage=_swatches[i-YYCloud];
                 if(!sampleImage){
                     UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(90,48)];
-                    UIImage *photo=i==YYPalace?(_scene.paper?:palaceImage()):nil;
+                    UIImage *photo=[self paperForSkin:i];
                     sampleImage=[renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx){
                         scene(ctx.CGContext,CGSizeMake(90,48),i,photo,YES);
                         wash(ctx.CGContext,5,20,sample.board,sample.board,0,.9);
@@ -884,7 +930,8 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
             b.layer.borderWidth=selected?2:.5;
             b.layer.borderColor=[rgb(sample.accent) colorWithAlphaComponent:selected?1:.42].CGColor;
             b.accessibilityLabel=[NSString stringWithFormat:@"%@皮肤",names[i]];
-            if(i==YYPalace)b.accessibilityHint=@"绛红色山水，描金键帽";
+            if(i==YYPalace)b.accessibilityHint=@"灰绛山水，古铜色首选";
+            if(i==YYMist)b.accessibilityHint=@"茶灰绢本，墨色键帽，浅米色首选";
             if(i==YYOrbit)b.accessibilityHint=@"蓝紫像素夜空，青蓝方键";
             if(i==YYBamboo)b.accessibilityHint=@"米白纸色，青竹与朱印";
             if(selected)b.accessibilityTraits|=UIAccessibilityTraitSelected;
@@ -1231,9 +1278,9 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     BOOL solid=UIAccessibilityIsReduceTransparencyEnabled() ||
                self.traitCollection.accessibilityContrast==UIAccessibilityContrastHigh;
     _scene.hidden=_skin<YYCloud;
-    if(_skin!=YYPalace)_scene.paper=nil;
-    else if(!_scene.paper){
-        _scene.paper=palaceImage();
+    if(!paintedSkin(_skin))_scene.paper=nil;
+    else if(_scene.skin!=_skin || !_scene.paper){
+        _scene.paper=[self paperForSkin:_skin];
         [_scene setNeedsDisplay];
     }
     if(_scene.hidden) {

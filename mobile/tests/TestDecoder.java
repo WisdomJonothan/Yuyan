@@ -76,6 +76,12 @@ public class TestDecoder {
             {"644266","ni'hao","我想","6442662","ni'hao","我想"},
             {"644266","ni'hao","我想","6442662","ni'gan","我想"},
             {"nihaoma","","今天","nihaozaijian","","今天"},
+            // A failed long prefix must not suppress a valid phrase
+            // after a middle edit, a backspace or a reading lock.
+            {"zhonggzzzzzzzz","","","zhongguoren","",""},
+            {"zhongguorenzzz","","","zhongguoren","",""},
+            {"94664499999999","","","94664486736","",""},
+            {"94664499999999","","","94664486736","zhong'guo",""},
             {"xiawuliangdian","","我们","xiawuliangdian","","你"},
             {"huif","","身体正在逐渐","huifu","",""},
             {"64426","ni'gan","","64426","",""}

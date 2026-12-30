@@ -45,6 +45,9 @@ try {
         if (Test-Path -LiteralPath "assets\palace.jpg") {
             $options += "/resource:assets\palace.jpg,Yuyan.Palace.jpg"
         }
+        if (Test-Path -LiteralPath "assets\mist.jpg") {
+            $options += "/resource:assets\mist.jpg,Yuyan.Mist.jpg"
+        }
         if (Test-Path -LiteralPath "data\chat.tsv") {
             $options += "/resource:data\chat.tsv,Yuyan.Chat.tsv"
         }

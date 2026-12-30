@@ -10,12 +10,12 @@ final class Scenery extends Drawable {
     private final Skin skin;
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
     private Bitmap layer;
-    private final Bitmap palaceImage;
+    private final Bitmap painting;
     private final Path shape=new Path();
 
     Scenery(Skin skin,boolean mini){this(skin,mini,null);}
     Scenery(Skin skin,boolean mini,Bitmap image){
-        this.skin=skin;this.mini=mini;palaceImage=skin==Skin.PALACE?image:null;
+        this.skin=skin;this.mini=mini;painting=skin.photo!=null?image:null;
     }
     @Override public void draw(Canvas canvas){
         Rect b=getBounds();
@@ -26,7 +26,7 @@ final class Scenery extends Drawable {
         if(layer==null || layer.getWidth()!=w || layer.getHeight()!=h){
             layer=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
             Canvas c=new Canvas(layer);
-            if(palaceImage!=null)photo(c,w,h);
+            if(painting!=null)photo(c,w,h);
             else{
                 c.scale(w/400f,h/310f);
                 paintScene(c,(float)w/h);
@@ -34,26 +34,40 @@ final class Scenery extends Drawable {
         }
         if(mini){
             canvas.save();
-            shape.reset();shape.addRoundRect(new RectF(b),b.height()*.2f,b.height()*.2f,Path.Direction.CW);
+            shape.reset();shape.addRoundRect(b.left,b.top,b.right,b.bottom,b.height()*.2f,b.height()*.2f,Path.Direction.CW);
             canvas.clipPath(shape);
         }
         canvas.drawBitmap(layer,null,b,null);
         if(mini)canvas.restore();
     }
     private void photo(Canvas c,int width,int height){
-        // Keep both the left-hand pines and the round moon. In portrait
-        // extend the mist below the horizon, not the top of the artwork.
-        int w=palaceImage.getWidth(),h=palaceImage.getHeight();
+        // Preserve the upper part of the painting across different key heights.
+        int w=painting.getWidth(),h=painting.getHeight();
         int visible=Math.max(1,Math.round((float)w*height/width));
         Paint paint=new Paint(Paint.FILTER_BITMAP_FLAG);
-        if(visible<=h){
-            c.drawBitmap(palaceImage,new Rect(0,0,w,visible),new Rect(0,0,width,height),paint);
+        // Desaturate the bundled painting once when building the cached layer.
+        // Leave a trace of warm pigment on the sun and clouds.
+        if(skin==Skin.PALACE){
+            ColorMatrix ink=new ColorMatrix();
+            ink.setSaturation(.38f);
+            paint.setColorFilter(new ColorMatrixColorFilter(ink));
+        }
+        if(visible<h){
+            // Landscape: keep the pine, moon and boat at their natural aspect.
+            // Only widen the mist between the left and right shores.
+            int a=w*37/100,b=w*69/100;
+            int left=Math.round((float)a*height/h),right=width-Math.round((float)(w-b)*height/h);
+            c.drawBitmap(painting,new Rect(0,0,a,h),new Rect(0,0,left,height),paint);
+            c.drawBitmap(painting,new Rect(a,0,b,h),new Rect(left,0,right,height),paint);
+            c.drawBitmap(painting,new Rect(b,0,w,h),new Rect(right,0,width,height),paint);
         }else{
             int y=h/3,split=Math.round((float)y*width/w);
-            c.drawBitmap(palaceImage,new Rect(0,0,w,y),new Rect(0,0,width,split),paint);
-            c.drawBitmap(palaceImage,new Rect(0,y,w,h),new Rect(0,split,width,height),paint);
+            c.drawBitmap(painting,new Rect(0,0,w,y),new Rect(0,0,width,split),paint);
+            c.drawBitmap(painting,new Rect(0,y,w,h),new Rect(0,split,width,height),paint);
         }
-        fade(0,height*.32f,0x8b330712,0x76360615,0x64330712,0x17330712);
+        // Keep the transparent candidate rows legible above the pale mist.
+        if(skin==Skin.MIST)fade(0,height*.34f,0x88191b1d,0x701c1e20,0x821d1f20,0x13262829);
+        else fade(0,height*.34f,0xb123191d,0xa0211718,0xad261b1f,0x3023181b);
         c.drawRect(0,0,width,height,p);
     }
     private void solid(int color){
@@ -173,7 +187,7 @@ final class Scenery extends Drawable {
         float scale=mini?2.7f:1;
         c.save();c.scale(1,scale);
         float unit=Math.min(2.4f,aspect*310/(400*scale));
-        if(skin==Skin.PALACE)palace(c,unit);
+        if(skin.photo!=null)inkLandscape(c,unit);
         else if(skin==Skin.PIXEL)pixel(c,unit);
         else bamboo(c,unit);
         // Narrow bands support the number and candidate rows. Leave a
@@ -188,7 +202,7 @@ final class Scenery extends Drawable {
         c.restore();
         if(mini){
             // Fade behind the name, leaving the right side as a preview.
-            int base=skin==Skin.PALACE?0xff5f1321:skin==Skin.PIXEL?0xff141441:0xfff5ecd3;
+            int base=skin==Skin.PALACE?0xff30272a:skin==Skin.MIST?0xff262729:skin==Skin.PIXEL?0xff141441:0xfff5ecd3;
             solid(Color.WHITE);
             p.setShader(new LinearGradient(86,0,265,0,base,base&0xffffff,Shader.TileMode.CLAMP));
             c.drawRect(0,0,400,310,p);
@@ -209,63 +223,53 @@ final class Scenery extends Drawable {
             for(int i=0;i<17;i++){
                 double theta=(i+1.3)*Math.PI/20;
                 float r=4+rng.nextFloat()*5;
-                solid(i%7==0?0x82eac481:0xde330f1c);
+                solid(i%7==0?0x70a8aba2:0xe5222627);
                 p.setStrokeWidth(.6f+rng.nextFloat()*.75f);
                 c.drawLine(dx,dy,dx+(float)Math.cos(theta)*r,dy-(float)Math.sin(theta)*r,p);
             }
         }
         c.restore();
     }
-    private void cloud(Canvas c,float x,float y,float scale){
-        c.save();c.translate(x,y);c.scale(scale,scale);
-        line(c,0xabefc17e,.65f,0,0,14,-2,24,2,37,0,47,-1,49,-6,46,-8,
-             42,-10,40,-6,43,-5,46,-5,45,-7,44,-7);
-        line(c,0xabefc17e,.6f,15,3,35,4,56,5,53,-7,52,-17,37,-16,38,-9,
-             31,-13,29,-3,33,-4,35,-4,35,-6,33,-6);
-        line(c,0x82fbd58c,.7f,51,0,58,0,61,0,63,-1,68,-5,60,-9,59,-5,
-             57,-4,62,-3,61,-5);
-        line(c,0x84eec48a,.5f,58,2,74,2,79,-1,96,1);c.restore();
-    }
-    private void palace(Canvas c,float unit){
-        fade(0,310,0xff540d1e,0xff992834,0xff651522,0xff3c1020);
+    // A small ink landscape while the photo loads and in both skin pickers.
+    private void inkLandscape(Canvas c,float unit){
+        boolean silk=skin==Skin.MIST;
+        if(silk)fade(0,310,0xff534c43,0xff7d7161,0xff504f48,0xff292826);
+        else fade(0,310,0xff4e3338,0xff91615b,0xff554246,0xff302328);
         c.drawRect(0,0,400,310,p);
-        glow(c,285,46,107,0x55f27a38);
+        glow(c,285,46,107,0x4ccec1a9);
         c.save();c.translate(mini?292:280,mini?39:28);c.scale(1,unit);
-        float r=mini?26:13;
-        glow(c,0,0,r*3.7f,0x88efa441);
-        fade(-r,r,0xfffff1bb,0xfff2bb55);c.drawCircle(0,0,r,p);
-        solid(0xb4f5c576);p.setStrokeWidth(.55f);p.setStyle(Paint.Style.STROKE);
-        c.drawCircle(0,0,r+2.8f,p);c.restore();
-        fade(30,89,0x98c0593c,0x3dbc4531);
+        float r=mini?(silk?14:23):11;
+        glow(c,0,0,r*3.7f,0x48d9c6a7);
+        fade(-r,r,0xffddd1bd,0xffba9d83);c.drawCircle(0,0,r,p);c.restore();
+        if(silk)fade(30,89,0x98a6a69c,0x3d818382);
+        else fade(30,89,0x98bd8571,0x3d906f65);
         ridge(c,52,19,43,35,68,64,55,87,40,112,34,139,42,167,48,177,37,204,53,
              228,68,245,46,263,43,279,36,286,46,300,40,336,19,369,52,400,32);
-        fade(37,86,0xc0641927,0x45491826);
+        if(silk)fade(37,86,0xe14d5659,0x506f7979);
+        else fade(37,86,0xe15b3a42,0x506a4b4f);
         ridge(c,32,21,39,45,53,71,49,110,45,126,74,151,63,182,59,196,50,222,60,
               253,77,262,51,303,52,322,52,340,26,357,42,380,61,394,47,400,42);
-        fade(52,133,0xbb3b101f,0x19460e21);
+        fade(52,133,0xe02c3336,0x492c3131);
         ridge(c,45,26,55,43,73,79,70,98,64,112,68,128,74,159,88,189,58,222,68,
               256,85,288,71,324,66,350,61,376,60,400,39);
-        line(c,0x77f5c17a,.7f,0,45,26,55,43,73,79,70,98,64,112,68,128,74);
-        line(c,0x98ffdd94,.55f,261,73,297,73,361,70,400,39);
-        cloud(c,72,42,.87f);cloud(c,203,79,.78f);cloud(c,303,29,.9f);
-        int gold=0xffedbc72;
-        swallow(c,223,27,.73f,-13,gold);swallow(c,204,34,.45f,14,gold);
-        swallow(c,243,16,.34f,-10,gold);
+        line(c,0x5fbfc7c2,.55f,261,73,297,73,361,70,400,39);
+        swallow(c,229,27,.73f,-13,0xff262729);swallow(c,210,34,.45f,14,0xff262729);
         // A broken pine branch and needle fans frame the left edge.
         Random rng=new Random(46);
-        line(c,0xff381322,3.2f,-9,39,16,22,19,42,42,21,53,14,76,32,90,11);
-        line(c,0xff381322,1.6f,20,31,42,15,26,19,52,11);
-        line(c,0xff381322,1.5f,44,21,65,21,40,38,73,34);
-        line(c,0x99f4c775,.65f,-4,35,17,24,24,39,42,19);
+        line(c,0xff222628,3.2f,-9,39,16,22,19,42,42,21,53,14,76,32,90,11);
+        line(c,0xff222628,1.6f,20,31,42,15,26,19,52,11);
+        line(c,0xff222628,1.5f,44,21,65,21,40,38,73,34);
         pine(c,46,12,1.35f,rng);pine(c,90,14,1.14f,rng);pine(c,68,35,.93f,rng);
         pine(c,14,26,1.4f,rng);pine(c,107,11,.68f,rng);
         if(!mini){
-            fade(143,310,0x67300d17,0xd61d0915);
+            fade(143,310,0x67313636,0xd61c2021);
             ridge(c,103,85,175,96,229,142,235,215,245,282,133,329,151,365,170,369,139,400,109);
-            for(int i=0;i<5;i++)line(c,0xa0daa557,.65f,0,203+i*7,102,172+i*10,235,320-i*5,400,198+i*11);
-            cloud(c,17,232,1.1f);cloud(c,314,211,.94f);
         }
-        grain(c,mini?320:2300,0x55ffdd8a,0x3b4b0d1c);
+        grain(c,mini?320:1700,0x35d7d4c9,0x33232527);
+        if(!mini){
+            fade(0,105,0x82191b1d,0x6a191b1d,0x861d1e1f,0x001d1e1f);
+            c.drawRect(0,0,400,105,p);
+        }
     }
     private void spark(Canvas c,float x,float y,float size,int color){
         solid(color);

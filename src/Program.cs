@@ -10,14 +10,14 @@ using Timer = System.Windows.Forms.Timer;
 [assembly: AssemblyTitle("语燕拼音")]
 [assembly: AssemblyProduct("Yuyan")]
 [assembly: AssemblyCompany("Yuyan contributors")]
-[assembly: AssemblyVersion("0.1.7.0")]
-[assembly: AssemblyFileVersion("0.1.7.0")]
+[assembly: AssemblyVersion("0.1.8.0")]
+[assembly: AssemblyFileVersion("0.1.8.0")]
 
 namespace Yuyan;
 
 internal static class Program
 {
-    internal const string Version = "0.1.7";
+    internal const string Version = "0.1.8";
 #if YUYAN_PREVIEW
     internal static readonly bool PracticeOnly = true;
 #else
@@ -51,6 +51,51 @@ internal static class Program
     }
 }
 
+// A WinForms Timer creates and destroys a hidden window on Start/Stop.
+// Never do that on every IPC transaction. Only the deadline timer is on
+// the pool. Decoding, cancellation and the final deadline check stay on
+// the owner's STA, including when an older callback is already queued.
+internal sealed class InputRefinement : IDisposable
+{
+    internal const int Delay = 145;
+    private readonly System.Threading.Timer timer;
+    private readonly Action refine;
+    private readonly Stopwatch clock = Stopwatch.StartNew();
+    private long due;
+
+    internal InputRefinement(Action<Action> post, Action refine)
+    {
+        this.refine=refine;
+        timer=new System.Threading.Timer(_=>post(Check),null,Timeout.Infinite,Timeout.Infinite);
+    }
+
+    internal void Update(bool enabled)
+    {
+        if(!enabled && due==0)return;
+        due=enabled ? clock.ElapsedMilliseconds+Delay : 0;
+        timer.Change(enabled ? Delay : Timeout.Infinite,Timeout.Infinite);
+    }
+
+    private void Check()
+    {
+        if(due==0)return;
+        long remaining=due-clock.ElapsedMilliseconds;
+        if(remaining>0)
+        {
+            timer.Change((int)remaining,Timeout.Infinite);
+            return;
+        }
+        due=0;
+        refine();
+    }
+
+    public void Dispose()
+    {
+        due=0;
+        timer.Dispose();
+    }
+}
+
 internal sealed class Host : ApplicationContext
 {
     private readonly Rime rime;
@@ -61,7 +106,7 @@ internal sealed class Host : ApplicationContext
     private readonly Presenter popup;
     private readonly Channel channel;
     private readonly Timer idle = new() { Interval = 220 };
-    private readonly Timer refine = new() { Interval = 145 };
+    private readonly InputRefinement refine;
     private readonly Stopwatch elapsed = Stopwatch.StartNew();
     private readonly NotifyIcon tray;
     private readonly RegisteredWaitHandle wakeHandle, quitHandle;
@@ -78,11 +123,11 @@ internal sealed class Host : ApplicationContext
         rime=new Rime(Path.Combine(Options.Home,"rime"));
         predictor=new Predictor();
         engine=new Engine(rime,settings,predictor,Path.Combine(Options.Home,"words.bin"));
+        refine=new InputRefinement(Dispatch,engine.Refine);
         panel=new Dashboard(settings,engine,predictor);
         _=panel.Handle;
         popup=new Presenter(panel);
-        // Load the dictionary outside the application's first key event.
-        engine.SetCode("nihao"); engine.Reset();
+        WarmInput(engine,settings);
         tray=MakeTray();
         panel.ExitRequested+=ConfirmExit;
         panel.RefreshPopup+=()=>{ preview=true; AfterInput(false); };
@@ -118,12 +163,23 @@ internal sealed class Host : ApplicationContext
             }
             if (elapsed.ElapsedMilliseconds>30000 && (engine.Context.Length!=0 || engine.Composing)) Reset();
         };
-        refine.Tick+=(_,_)=>{refine.Stop();engine.Refine();};
         idle.Start();
         if (!Program.PracticeOnly) channel=new Channel(panel, Receive);
         wakeHandle=ThreadPool.RegisterWaitForSingleObject(wake,(_,_)=>Dispatch(panel.Reveal),null,-1,false);
         quitHandle=ThreadPool.RegisterWaitForSingleObject(quit,(_,_)=>Dispatch(ExitThread),null,-1,false);
         if(!background) panel.Reveal();
+    }
+
+    internal static void WarmInput(Engine e, Options options)
+    {
+        // Exercise the real first key, appended letters, reply serialization
+        // and frame projection before opening the pipe. Never select a word,
+        // train, send a model request or show the synthetic frame.
+        e.Handle(Keys.N);
+        var result=e.Extend("ihao");
+        _=Channel.Reply(result,e);
+        _=new Frame(e,options,Rectangle.Empty);
+        e.Reset();
     }
 
     private void Dispatch(Action fn)
@@ -187,7 +243,7 @@ internal sealed class Host : ApplicationContext
     }
     private void Reset()
     {
-        refine.Stop();
+        refine.Update(false);
         preview=false; pick=null; toast=false; active=default;
         engine.Reset();
         popup.Hide();
@@ -250,8 +306,8 @@ internal sealed class Host : ApplicationContext
 
     private void AfterInput(bool shift)
     {
-        elapsed.Restart();toast=shift;refine.Stop();
-        if(engine.Composing && settings.Model && !engine.Private) refine.Start();
+        elapsed.Restart();toast=shift;
+        refine.Update(engine.Composing && settings.Model && !engine.Private);
         if(panel.Visible)panel.UpdateState();
         QueuePaint();
     }
@@ -276,7 +332,7 @@ internal sealed class Host : ApplicationContext
             closing=true;
             engine.FlushLearned();
             wakeHandle.Unregister(null);quitHandle.Unregister(null);
-            idle.Stop();refine.Stop();
+            idle.Stop();refine.Update(false);
             channel?.Dispose();
             tray.Visible=false;
             tray.ContextMenuStrip.Dispose();tray.Icon.Dispose();tray.Dispose();

@@ -758,6 +758,20 @@ int main(int argc,char **argv) {
         check(warm.size()==cold.size(),"incremental length");
         for(size_t i=0;i<cold.size();++i)check(warm[i].text==cold[i].text,"incremental rank");
     }
+    // Editing an impossible prefix must reopen the previous search range.
+    for(bool nine:{false,true}){
+        Text code=nine?Decoder::digits("zhongguoren"):"zhongguoren";
+        for(Text prefix:{"zhonggzzzzzzzz","zhongguorenzzz"}){
+            d.lookup(nine?Decoder::digits(prefix):prefix);
+            auto edited=d.lookup(code);
+            d.clearPath();
+            auto clean=d.lookup(code);
+            check(edited.size()==clean.size(),"edited prefix count");
+            for(size_t i=0;i<clean.size();++i)
+                check(edited[i].text==clean[i].text && edited[i].spelling==clean[i].spelling
+                      && edited[i].used==clean[i].used,"edited prefix rank");
+        }
+    }
     check(d.lookup("").empty() && d.lookup(Text(49,'2')).empty(),"bounds");
     std::mt19937 r(42);
     for(int i=0;i<1000;++i){

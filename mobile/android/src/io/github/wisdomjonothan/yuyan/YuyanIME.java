@@ -43,8 +43,9 @@ public class YuyanIME extends InputMethodService {
     private LinearLayout shell,board,body,strip,jumps;
     private String code="", filter="", previous="";
     private Skin skin,paintedSkin;
-    private Bitmap palaceImage;
-    private boolean palaceRequested;
+    // A null entry is an in-flight or failed request. Only the UI thread
+    // touches the map, including when a decoded painting is delivered.
+    private final EnumMap<Skin,Bitmap> paintings=new EnumMap<>(Skin.class);
     private int page=TYPE, bg,normal,aux,ink,quiet,mint,accent,actionKey,actionInk,keyHeight,caret;
     private boolean nine,chinese=true,upper,caps,secret,incognito,haptic,remember,suggest,dead,failed,expanded;
     private boolean numeric,landscape,forcedPrivate,asciiMarks;
@@ -252,28 +253,28 @@ public class YuyanIME extends InputMethodService {
     private void hand(int value){
         hand=value;prefs.edit().putInt("hand",value).apply();refresh();
     }
-    private void loadPalaceImage(){
-        if(palaceRequested || dead)return;
-        palaceRequested=true;
+    private void loadPainting(Skin requested){
+        if(requested.photo==null || paintings.containsKey(requested) || dead)return;
+        paintings.put(requested,null);
         loader.execute(()->{
-            try(InputStream stream=getAssets().open("palace.jpg")){
+            try(InputStream stream=getAssets().open(requested.photo)){
                 Bitmap photo=BitmapFactory.decodeStream(stream);
                 if(photo==null)return;
                 handler.post(()->{
                     if(dead)return;
-                    palaceImage=photo;
-                    if(skin==Skin.PALACE && shell!=null)shell.setBackground(new Scenery(skin,false,photo));
+                    paintings.put(requested,photo);
+                    if(skin==requested && shell!=null)shell.setBackground(new Scenery(skin,false,photo));
                 });
             }catch(IOException e){
-                android.util.Log.w("Yuyan","Using the drawn palace background",e);
+                android.util.Log.w("Yuyan","Using the drawn background for "+requested,e);
             }
         });
     }
     private void positionBoard(){
         if(skin.illustrated()){
-            if(skin==Skin.PALACE)loadPalaceImage();
+            loadPainting(skin);
             if(paintedSkin!=skin || !(shell.getBackground() instanceof Scenery))
-                shell.setBackground(new Scenery(skin,false,palaceImage));
+                shell.setBackground(new Scenery(skin,false,paintings.get(skin)));
         }else shell.setBackgroundColor(bg);
         paintedSkin=skin;
         shell.removeAllViews();
@@ -375,10 +376,15 @@ public class YuyanIME extends InputMethodService {
                     top=night?0xee24284f:0xe9dae9d9;base=night?0xe01f213f:0xddafcec6;
                 }else if(surface!=normal){top=base=surface;}
                 if(skin==Skin.PALACE){
-                    edge=0xa3dcae65;
-                    if(surface==actionKey){top=0xffffe5a2;base=0xffe8b35d;edge=0xffffecad;}
-                    else if(surface==normal){top=0x999f2836;base=0x9e651424;}
-                    else if(surface==aux){top=0xbf671727;base=0xda400b18;}
+                    edge=0x49d6b894;
+                    if(surface==actionKey){top=0xffd9be9f;base=0xffceb08d;edge=0x80e5cdb0;}
+                    else if(surface==normal){top=0xb8544142;base=0xc7413236;}
+                    else if(surface==aux){top=0xd8382c2f;base=0xe32f2629;}
+                }else if(skin==Skin.MIST){
+                    edge=0x39ded8c9;
+                    if(surface==actionKey){top=0xffdfceb4;base=0xffd3be9d;edge=0x80e8dcc9;}
+                    else if(surface==normal){top=0xb5434544;base=0xc5363838;}
+                    else if(surface==aux){top=0xd9313436;base=0xe527292b;}
                 }else if(skin==Skin.PIXEL){
                     edge=0xc47c85f7;
                     if(surface==actionKey){top=0xff95fff0;base=0xff44d8ec;edge=0xffbdfff3;}
@@ -391,13 +397,13 @@ public class YuyanIME extends InputMethodService {
                     else if(surface==aux){top=0xe7e3ead6;base=0xe2c0d2ae;}
                 }
                 GradientDrawable cap=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{top,base});
-                cap.setCornerRadius(dp(skin==Skin.PIXEL?2:skin==Skin.PALACE?6:9));
+                cap.setCornerRadius(dp(skin==Skin.PIXEL?2:skin.photo!=null?6:9));
                 cap.setStroke(Math.max(1,dp(skin==Skin.PIXEL?1:.6f)),edge);
                 tile=cap;
             }
         }
-        if(surface==bg && (skin==Skin.PALACE || skin==Skin.PIXEL))
-            v.setShadowLayer(dp(1),0,dp(.5f),skin==Skin.PIXEL?0xff0b0d2e:0xff450616);
+        if(surface==bg && (skin.photo!=null || skin==Skin.PIXEL))
+            v.setShadowLayer(dp(1),0,dp(.5f),skin==Skin.PIXEL?0xff0b0d2e:0xff181a1b);
         v.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(ripple),tile,
             skin.illustrated() && surface==bg?fill(Color.WHITE,8):null));
         v.setContentDescription(label);
@@ -933,7 +939,7 @@ public class YuyanIME extends InputMethodService {
     private void skins(){
         LinearLayout line=null;
         // Preserve four rows even with a compact or one-handed keyboard.
-        Skin[] options={Skin.PALACE,Skin.PIXEL,Skin.BAMBOO,Skin.PEAKS,Skin.ORBIT,Skin.CELADON,
+        Skin[] options={Skin.MIST,Skin.PALACE,Skin.PIXEL,Skin.BAMBOO,Skin.PEAKS,Skin.ORBIT,Skin.CELADON,
                 Skin.VIOLET,Skin.LIGHT,Skin.DARK,Skin.SYSTEM};
         for(int i=0;i<options.length;i++){
             Skin option=options[i];

@@ -374,12 +374,13 @@ internal sealed class Dashboard : Form
                 int left=(image.Width-popup.Width)/2, top=(image.Height-popup.Height)/2;
                 if (palette.Illustrated)
                 {
-                    int height=settings.Vertical || palette.Vermilion && PalaceArtwork.Get()!=null ?
+                    bool painting=palette.Painting && PalaceArtwork.Get(palette.Lakeside)!=null;
+                    int height=settings.Vertical || painting ?
                         image.Height : Math.Min(image.Height,D(158));
                     g.Clear(palette.Sky);
                     Scenery.Draw(g,new Rectangle(0,image.Height-height,image.Width,height),palette,true);
                     if (settings.Vertical) left=D(16);
-                    else if (!palette.Vermilion || PalaceArtwork.Get()==null) top=Math.Min(top,D(24));
+                    else if (!painting) top=Math.Min(top,D(24));
                 }
                 var rect=new Rectangle(left,top,popup.Width,popup.Height);
                 for (int i=8;i>0;i-=2)
@@ -400,12 +401,13 @@ internal sealed class Dashboard : Form
         for (int i=0;i<Palette.Skins.Length;i++)
         {
             var skin=Palette.Skins[i];
-            const int width=114;
             bool classic=i<5;
+            int width=classic ? 114 : 94;
+            int x=13+(classic ? 120*i : 100*(i-5));
             int height=classic ? 42 : 80;
             var b=Add(new RadioButton { Appearance=Appearance.Button, AccessibleName=skin.Label,
                 Checked=skin.Id==settings.CandidateSkin, Cursor=Cursors.Hand, FlatStyle=FlatStyle.Flat,
-                Font=F(14) },(13+120*(i%5)),classic?8:56,width,height,samples);
+                Font=F(14) },x,classic?8:56,width,height,samples);
             b.FlatAppearance.BorderSize=0;
             b.Paint+=(_,e)=>{
                 var g=e.Graphics;

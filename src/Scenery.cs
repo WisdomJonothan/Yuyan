@@ -18,7 +18,7 @@ internal static partial class Scenery
         g.TranslateTransform(box.X,box.Y);
         g.SmoothingMode=SmoothingMode.AntiAlias;
         float w=box.Width,h=box.Height;
-        if(palette.Vermilion)Palace(g,w,h,full);
+        if(palette.Painting)Palace(g,w,h,full,palette.Lakeside);
         else if(palette.Pixels)Arcade(g,w,h,full);
         else if(palette.InkWash)Bamboo(g,w,h,full);
         else Landscape(g,w,h,palette,full);

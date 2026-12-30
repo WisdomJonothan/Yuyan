@@ -6,20 +6,24 @@
 
 离线拼音输入法，支持 Windows、安卓九键和 26 键，提供 iPhone 键盘扩展源码。
 
-[下载 0.1.7](https://github.com/WisdomJonothan/Yuyan/releases/tag/v0.1.7) · [上手指南](docs/quickstart.md) · [本版实测](docs/evaluation-017.md) · [隐私](docs/privacy.md) · [构建](docs/build.md)
+[下载 0.1.8](https://github.com/WisdomJonothan/Yuyan/releases/tag/v0.1.8) · [上手指南](docs/quickstart.md) · [本版实测](docs/evaluation-018.md) · [隐私](docs/privacy.md) · [构建](docs/build.md)
 
 </div>
 
-## 0.1.7 · 聊天少打几个键，长句少翻几页
+## 0.1.8 · 连打更流畅，水墨更柔和
 
-| 丹阙 · 朱砂金箔 | 星轨 · 像素夜景 | 竹笺 · 青竹宣纸 |
-| --- | --- | --- |
-| ![丹阙九键](docs/palace-nine.png) | ![星轨全键](docs/pixel-letters.png) | ![竹笺九键](docs/bamboo-nine.png) |
-| ![丹阙候选窗](docs/candidate-palace.png) | ![星轨候选窗](docs/candidate-pixel.png) | ![竹笺候选窗](docs/candidate-bamboo.png) |
+| 丹阙 · 九键 | 烟汀 · 26 键 |
+| --- | --- |
+| ![哑光浅金与暗红山水](docs/palace-nine.png) | ![雾中墨松、湖面与船灯](docs/mist-letters.png) |
+| ![丹阙候选窗](docs/candidate-palace.png) | ![烟汀候选窗](docs/candidate-mist.png) |
 
-电脑、安卓和 iPhone 键盘源码新增三套皮肤，原有七套保留。Windows 系统版选「丹阙」后，可将个人 JPEG 图片放在 `%LOCALAPPDATA%\Yuyan\palace.jpg`，重启语燕后使用。移走图片并重启即可恢复内置画面。
+Windows 在停顿后复查候选，现在复用同一个计时器。按 60 毫秒间隔回放 36 句聊天，较慢按键的处理耗时（第 95 百分位）从 12.00 降到 5.13 毫秒。两次都直接打对 35 句。这里没有计入宿主应用和屏幕绘制，冷启动第一键仍有波动。
 
-[电脑外观设置](docs/screen4-palace.png) · [横屏全键](docs/palace-landscape.png) · [单手键盘](docs/pixel-hand.png) · [原画与制作记录](docs/artwork-017.md)
+手机解码遇到词典中不存在的前缀就跳过无效查找。对新抽的 1,000 条短句和 48 条长句，两版在两种布局下共 43,810 次逐键对照，候选内容和顺序一致。每键内存分配减少，速度因场景而异。[实测与复测方法](docs/evaluation-018.md)
+
+电脑和手机有十一种外观。Windows 系统版选「丹阙」后，可以把个人 JPEG 图片放在 `%LOCALAPPDATA%\Yuyan\palace.jpg`，重启语燕即可使用。背景在加载时柔化，个人图片原件不变。移走图片并重启即可恢复内置背景。
+
+[丹阙设置](docs/screen4-palace.png) · [烟汀设置](docs/screen4-mist.png) · [横屏](docs/mist-landscape.png) · [单手键盘](docs/pixel-hand.png) · [原画与制作记录](docs/artwork-018.md)
 
 ### 常用的话，看到就能选
 
@@ -41,7 +45,7 @@ Windows 全拼输入 `xie`，看到「谢谢你」可按 Tab。相邻字母顺�
 - 安卓九键点「纠音」，26 键点「改字」。同一个字反复错，点「同改」。其他位置还要改，点「再改」。iPhone 源码提供「联改」。
 - 科技、办公、工程三个可开关的词库共 664 项。打开科技后，输入 `sdxx` 或九键 `7399` 选「深度学习」。
 
-[学习与词库](docs/screen5.png) · [改两处](docs/multiple.png) · [选中姓名](docs/remember-range.png) · [试打步骤](docs/preview.md) · [版本说明](docs/0.1.7.md)
+[学习与词库](docs/screen5.png) · [改两处](docs/multiple.png) · [选中姓名](docs/remember-range.png) · [试打步骤](docs/preview.md) · [版本说明](docs/0.1.8.md)
 
 | 安卓九键 · 星湾 | 安卓 26 键 · 云岫 |
 | --- | --- |
@@ -51,7 +55,7 @@ Windows 全拼输入 `xie`，看到「谢谢你」可按 Tab。相邻字母顺�
 
 [星湾竖排](docs/screen4-orbit-vertical.png) · [暮紫大字](docs/screen4-violet.png) · [青瓷全键](docs/celadon-letters.png) · [暮紫九键](docs/violet-nine.png) · [局部纠音](docs/correct-reading.png)
 
-## 能少打多少次
+## 0.1.6 到 0.1.7 的省键效果
 
 36 句固定聊天任务，两版都按相同的全拼顺序输入，目标出现时可提前确认。
 
@@ -63,7 +67,7 @@ Windows 全拼输入 `xie`，看到「谢谢你」可按 Tab。相邻字母顺�
 
 换到新抽的 1,000 条短句，Windows 共同完成 991 句，总操作 20,603 → 20,358，约省 1.2%。每句故意按反两个相邻字母时，可直接确认的句子 125 → 412。安卓另一组 44 项日用和误键任务仍完成 40 项，多点 3 次，少滚动 8 次。
 
-## 长句整句首选
+## 0.1.6 到 0.1.7 的长句整句首选
 
 上次 1,000 条九键长句首选 **42.1% → 44.3%**，前五 63.6% → 68.5%。全部候选里缺答案的从 234 句降到 189 句。表中是另外固定的新题，按整句一字不差计分。
 
@@ -84,22 +88,22 @@ Windows 全拼输入 `xie`，看到「谢谢你」可按 Tab。相邻字母顺�
   <img src="docs/candidate-dark.png" alt="深色候选窗，语境选词将恢复排在首位" width="400">
 </p>
 
-## 下载 0.1.7
+## 下载 0.1.8
 
 | 平台 | 下载 | 开始使用 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [安装程序](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.7/Yuyan-0.1.7-Windows-x64-Setup.exe) | 需要简体中文语言和管理员授权。安装后按 Win + 空格选择语燕 |
-| Windows 免注册试打 | [便携包](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.7/Yuyan-0.1.7-Windows-x64-Portable.zip) | 解压运行 Yuyan.exe。仅在试打页输入，不注册系统输入法 |
-| Android 8.0+ | [签名 APK](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.7/Yuyan-0.1.7-Android.apk) | 打开引导页，在系统设置启用后选为键盘。[安卓说明](docs/android.md) |
-| iOS 15+ 开发版 | [Xcode 源码与词库](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.7/Yuyan-0.1.7-iOS-Source.zip) | 需在 Mac 上用 Xcode 构建、签名。尚无可直接安装的 IPA。[iPhone 说明](docs/ios.md) |
+| Windows 10 / 11 x64 | [安装程序](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.8/Yuyan-0.1.8-Windows-x64-Setup.exe) | 需要简体中文语言和管理员授权。安装后按 Win + 空格选择语燕 |
+| Windows 免注册试打 | [便携包](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.8/Yuyan-0.1.8-Windows-x64-Portable.zip) | 解压运行 Yuyan.exe。仅在试打页输入，不注册系统输入法 |
+| Android 8.0+ | [签名 APK](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.8/Yuyan-0.1.8-Android.apk) | 打开引导页，在系统设置启用后选为键盘。[安卓说明](docs/android.md) |
+| iOS 15+ 开发版 | [Xcode 源码与词库](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.8/Yuyan-0.1.8-iOS-Source.zip) | 需在 Mac 上用 Xcode 构建、签名。尚无可直接安装的 IPA。[iPhone 说明](docs/ios.md) |
 
-请核对 [0.1.7 校验清单](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.7/SHA256SUMS.txt)。Windows 安装程序没有 Authenticode 签名，系统可能提示未知发布者。安卓沿用 0.1.0 的包名和签名。首次试用建议保留原输入法。Windows 便携包单独保存设置，可与系统版同时运行。
+请核对 [0.1.8 校验清单](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.8/SHA256SUMS.txt)。Windows 安装程序没有 Authenticode 签名，系统可能提示未知发布者。安卓沿用 0.1.0 的包名和签名。首次试用建议保留原输入法。Windows 便携包单独保存设置，可与系统版同时运行。
 
 升级 Windows 版后，若之前打开的应用无法输入，先保存内容，再完全退出并重新打开应用。[升级说明](docs/0.1.2.md)
 
 ## 手机键盘
 
-| 十种外观 | 纠音时先预览，确认才上屏 |
+| 十一种外观 | 纠音时先预览，确认才上屏 |
 | --- | --- |
 | ![手机皮肤选择](docs/skin-picker.png) | ![第三个音节改为站](docs/correct-reading.png) |
 

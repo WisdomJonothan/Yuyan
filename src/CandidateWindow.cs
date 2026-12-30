@@ -284,7 +284,7 @@ internal sealed class CandidateWindow : Form
         var g=e.Graphics;
         g.SmoothingMode=SmoothingMode.AntiAlias;
         Panel(g,new Rectangle(0,0,Width-1,Height-1),9,palette.Surface,palette.Base,palette.Edge);
-        var photo=palette.Vermilion ? PalaceArtwork.Get() : null;
+        var photo=palette.Painting ? PalaceArtwork.Get(palette.Lakeside) : null;
         if(photo!=null)
         {
             if(wallpaper==null || wallpaper.Size!=Size || source!=photo)
@@ -292,7 +292,7 @@ internal sealed class CandidateWindow : Form
                 wallpaper?.Dispose();
                 wallpaper=new Bitmap(Width,Height,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
                 using var layer=Graphics.FromImage(wallpaper);
-                PalaceArtwork.Cover(layer,photo,Width,Height,true);
+                PalaceArtwork.Cover(layer,photo,Width,Height,true,palette.Lakeside);
                 source=photo;
             }
             var state=g.Save();

@@ -16,6 +16,8 @@ internal static class PalaceArtwork
     private static int revision=1;
     [ThreadStatic] private static int seen;
     [ThreadStatic] private static Bitmap decoded;
+    [ThreadStatic] private static Bitmap mist;
+    [ThreadStatic] private static bool mistLoaded;
     [ThreadStatic] private static bool custom;
 
     internal static void Configure(string home)
@@ -25,7 +27,7 @@ internal static class PalaceArtwork
     }
     internal static void Reload()=>Interlocked.Increment(ref revision);
 
-    private static Bitmap Read(Func<Stream> open)
+    private static Bitmap Read(Func<Stream> open,bool soften=true)
     {
         try
         {
@@ -43,7 +45,22 @@ internal static class PalaceArtwork
             {
                 using var g=Graphics.FromImage(copy);
                 g.InterpolationMode=InterpolationMode.HighQualityBicubic;
-                g.DrawImage(source,new Rectangle(0,0,copy.Width,copy.Height));
+                var bounds=new Rectangle(0,0,copy.Width,copy.Height);
+                if(!soften)g.DrawImage(source,bounds);
+                else
+                {
+                    // Warm paper highlights and muted vermilion. Apply once to
+                    // the cached drawing surface, never to the user's file.
+                    using var tint=new ImageAttributes();
+                    tint.SetColorMatrix(new ColorMatrix(new[]{
+                        new[]{.515f,.125f,.120f,0f,0f},
+                        new[]{.265f,.645f,.255f,0f,0f},
+                        new[]{.050f,.050f,.415f,0f,0f},
+                        new[]{0f,0f,0f,1f,0f},
+                        new[]{.062f,.051f,.047f,0f,1f}
+                    }));
+                    g.DrawImage(source,bounds,0,0,source.Width,source.Height,GraphicsUnit.Pixel,tint);
+                }
                 return copy;
             }
             catch { copy.Dispose();throw; }
@@ -53,8 +70,17 @@ internal static class PalaceArtwork
         { return null; }
     }
 
-    internal static Bitmap Get()
+    internal static Bitmap Get(bool lake=false)
     {
+        if(lake)
+        {
+            if(!mistLoaded)
+            {
+                mist=Read(()=>typeof(PalaceArtwork).Assembly.GetManifestResourceStream("Yuyan.Mist.jpg"),false);
+                mistLoaded=true;
+            }
+            return mist;
+        }
         int current=Volatile.Read(ref revision);
         if(seen==current)return decoded;
         decoded?.Dispose();
@@ -66,13 +92,13 @@ internal static class PalaceArtwork
         return decoded;
     }
 
-    internal static void Cover(Graphics g,Bitmap art,int w,int h,bool dim)
+    internal static void Cover(Graphics g,Bitmap art,int w,int h,bool dim,bool lake=false)
     {
         float ratio=Math.Max((float)w/art.Width,(float)h/art.Height);
         float sw=w/ratio,sh=h/ratio;
         // Keep the public painting's moon and swallows in a wide, shallow
         // band. A personal picture uses its centre, independent of content.
-        float anchorX=custom ? .5f : .93f,anchorY=custom ? .5f : .16f;
+        float anchorX=lake ? .21f : custom ? .5f : .93f,anchorY=lake ? .64f : custom ? .5f : .16f;
         // The candidate strip can change width with every keystroke.
         if(dim)
         {
@@ -85,7 +111,8 @@ internal static class PalaceArtwork
         if(!dim)return;
         g.CompositingMode=CompositingMode.SourceOver;
         using var shade=new LinearGradientBrush(new Point(0,-1),new Point(0,h+1),
-            Color.FromArgb(156,46,5,15),Color.FromArgb(191,49,6,14));
+            lake ? Color.FromArgb(119,26,28,29) : Color.FromArgb(150,37,23,24),
+            lake ? Color.FromArgb(142,23,24,25) : Color.FromArgb(183,33,23,24));
         g.FillRectangle(shade,0,0,w,h);
     }
 }

@@ -159,7 +159,10 @@ class Decoder {
             w.usageBias=.31*std::clamp(delta,-4.,5.);
         }
     }
-    const std::vector<Candidate> &exact(View key) {
+    // No extension can match once lower_bound has a different prefix.
+    // Keep only the first impossible endpoint for each unlocked start.
+    std::array<size_t,48> deadEnd{};
+    const std::vector<Candidate> &exact(View key,size_t start=48) {
         Text owned(key);
         auto hit=cache.find(owned);
         if(hit!=cache.end())return hit->second;
@@ -168,7 +171,11 @@ class Decoder {
         bool match=i<size && keyAt(off)==key;
         // Failed long substrings should not evict the common short inputs.
         static const Column empty;
-        if(!match && key.size()>5)return empty;
+        if(!match && key.size()>5){
+            if(start<deadEnd.size() && (i==size || !prefix(keyAt(off),key)))
+                deadEnd[start]=start+key.size();
+            return empty;
+        }
         auto &list=cache.try_emplace(std::move(owned)).first->second;
         if(!match)return list;
         auto pos=off+1+key.size();
@@ -446,10 +453,10 @@ class Decoder {
         if(predictionCache.empty())predictionCache.resize(512);
         for(size_t n=std::min(previous.size()/3,size_t(4));n>0;--n) {
             auto key=tail(previous,n);
-            auto hit=predictions.find(key);
-            if(hit==predictions.end())continue;
             auto &list=predictionCache[std::hash<View>{}(key)%predictionCache.size()];
             if(list.context!=key){
+                auto hit=predictions.find(key);
+                if(hit==predictions.end())continue;
                 list.context=hit->first;
                 list.words.clear();
                 auto items=hit->second;
@@ -460,6 +467,7 @@ class Decoder {
                 }
             }
             for(const auto &p:list.words){
+                if(p.token.empty() || p.token.front()!=word.front())continue;
                 size_t len=std::min(word.size(),p.token.size());
                 if(len && !std::memcmp(p.token.data(),word.data(),len))
                     return p.score*(p.token.size()==word.size()?1.:.7);
@@ -571,7 +579,10 @@ public:
         return p!=recent.end() && value==p->second;
     }
     void forgetChoice(View code){recent.erase(Text(code));}
-    void clearPath() { sentenceModel.reset();chart.clear();pathCode.clear();pathFilter.clear();pathContext.clear(); }
+    void clearPath() {
+        sentenceModel.reset();chart.clear();pathCode.clear();pathFilter.clear();pathContext.clear();
+        deadEnd.fill(0);
+    }
     void forget() { recent.clear();releaseCache(); }
     void releaseCache() {
         cache.clear();predictionCache.clear();pairScores.clear();tripleScores.clear();joinCounts.clear();
@@ -634,7 +645,7 @@ public:
         // are explicit, use the letter bucket to recover less common readings.
         auto span=[&](size_t start,size_t end)->const Column &{
             View source=end<=locks.letters.size()?View(locks.letters):code;
-            return exact(source.substr(start,end-start));
+            return exact(source.substr(start,end-start),filter.empty()?start:deadEnd.size());
         };
         // A single preedit can reuse earlier columns while its exact context
         // and syllable locks stay unchanged. The UI clears this on field exit.
@@ -646,12 +657,17 @@ public:
         size_t shared=0;
         while(shared+1<len && shared<pathCode.size() && code[shared]==pathCode[shared])++shared;
         while(chart.size()>shared+1)chart.pop_back();
+        for(size_t i=0;i<pathCode.size();++i)if(deadEnd[i]>shared)deadEnd[i]=0;
         pathCode=code; pathFilter=filter; pathContext=context;
-        std::vector<Candidate> full,partial;
+        std::vector<Candidate> full;
+        // Cache entries stay alive until the next lookup. Sort pointers,
+        // then copy only partial matches that fit the final candidate list.
+        std::vector<const Candidate*> partial;
         for(size_t end=1;end<len;++end) {
+            if(deadEnd[0] && end>=deadEnd[0])break;
             size_t count=0;
             for(auto &w:span(0,end))if(!w.shortCode && locks.accepts(w,0)){
-                partial.push_back(w);
+                partial.push_back(&w);
                 if(++count==16)break;
             }
         }
@@ -660,7 +676,7 @@ public:
             auto &column=chart.back();
             column.reserve(width+1);
             for(size_t start=end>38?end-38:0;start<end;++start) {
-                if(chart[start].empty())continue;
+                if(chart[start].empty() || (deadEnd[start] && end>=deadEnd[start]))continue;
                 const auto &items=span(start,end);
                 int seen=0;
                 for(const auto &word:items) {
@@ -753,8 +769,8 @@ public:
         if(keep!=recent.end())
             for(auto &w:full)if(w.text==keep->second)w.score+=100;
         std::stable_sort(full.begin(),full.end(),better);
-        std::stable_sort(partial.begin(),partial.end(),[](auto &a,auto &b){
-            return a.score+.8*a.used>b.score+.8*b.used;
+        std::stable_sort(partial.begin(),partial.end(),[](auto a,auto b){
+            return a->score+.8*a->used>b->score+.8*b->used;
         });
         std::unordered_set<Text> unique;
         std::vector<Candidate> result;
@@ -780,7 +796,10 @@ public:
                 result.insert(result.begin()+i++,Candidate{Text(s),Text(code),len,0,false});
             }
         }
-        for(auto &w:partial)if(result.size()<64 && unique.insert(w.text).second)result.push_back(w);
+        for(auto w:partial){
+            if(result.size()>=64)break;
+            if(unique.insert(w->text).second)result.push_back(*w);
+        }
         if(!personal){clearPath();sentenceModel.forget();}
         return result;
     }

@@ -10,12 +10,13 @@ from xml.etree import ElementTree
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 ROOT=Path(__file__).resolve().parents[1]
-VERSION="0.1.7"
-BUILD=6
+VERSION="0.1.8"
+BUILD=7
 IOS=ROOT/"mobile/ios"
 RES=IOS/"Resources"
 ASSETS={
     "palace.jpg":"assets/palace.jpg",
+    "mist.jpg":"assets/mist.jpg",
     "pinyin.yym":"out/mobile/pinyin.yym",
     "syllables.txt":"out/mobile/syllables.txt",
     "follow.tsv":"out/mobile/follow.tsv",

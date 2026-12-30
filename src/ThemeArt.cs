@@ -200,12 +200,12 @@ internal static partial class Scenery
         g.Restore(saved);
     }
 
-    private static void Palace(Graphics g,float w,float h,bool full)
+    private static void Palace(Graphics g,float w,float h,bool full,bool lake)
     {
-        var art=PalaceArtwork.Get();
+        var art=PalaceArtwork.Get(lake);
         if(art!=null)
         {
-            PalaceArtwork.Cover(g,art,(int)w,(int)h,false);
+            PalaceArtwork.Cover(g,art,(int)w,(int)h,false,lake);
             return;
         }
         if(full)Sky(g,w,h,0x711F2B,0xCA513A);

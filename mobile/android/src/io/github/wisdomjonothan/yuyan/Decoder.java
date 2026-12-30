@@ -26,7 +26,7 @@ public final class Decoder {
     private final Map<String, List<String>> syllables = new HashMap<>();
     private final Map<String, String> recent = new LinkedHashMap<>();
     private final Map<String,String[]> follow = new HashMap<>();
-    private final Map<String,String[]> context = new HashMap<>();
+    private final Map<String,Hints> context = new HashMap<>();
     private int hour=-1;
     public void setHour(int localHour) { hour=localHour; }
 
@@ -37,7 +37,7 @@ public final class Decoder {
         final boolean abbreviated;
         // Populated only for paths used in the current chart. These are
         // references to the packaged suggestions, never user-entered strings.
-        private String[][] hints;
+        private Hints[] hints;
         // A separate written-language frequency prior, prepared lazily
         // for dictionary edges that survive the spelling filters.
         private double usageBias;
@@ -80,14 +80,48 @@ public final class Decoder {
         }
         return d.toString();
     }
+    // One compact row per context. Keep the first characters contiguous:
+    // most lexical edges can skip the whole row without examining a string.
+    private static final class Hints {
+        final String row;
+        final String initials;
+        final int[] start,end;
+        final double[] scores;
+        final boolean[] suggest;
+        Hints(String row,int tab) throws IOException {
+            this.row=row;
+            int count=0;
+            for(int i=tab;i<row.length();i++)if(row.charAt(i)=='\t')count++;
+            start=new int[count];end=new int[count];
+            scores=new double[count];suggest=new boolean[count];
+            StringBuilder heads=new StringBuilder(count);
+            double factor=tab==1?.75:1.50;
+            for(int i=0;i<count;i++){
+                int at=tab+1;
+                tab=row.indexOf('\t',at);
+                if(tab<0)tab=row.length();
+                int eq=row.indexOf('=',at);
+                if(eq<=at||eq>=tab)continue;
+                int weight;
+                try{weight=Integer.parseInt(row.substring(eq+1,tab));}
+                catch(NumberFormatException e){throw new IOException("Bad context weight",e);}
+                int k=heads.length();
+                heads.append(row.charAt(at));
+                start[k]=at;end[k]=eq;
+                scores[k]=Math.log1p(weight/12.0)*factor;
+                suggest[k]=weight>=20;
+            }
+            initials=heads.toString();
+        }
+    }
     /** Load the optional sparse Qwen scores. Inference needs no network or GPU. */
     public void loadContext(InputStream file) throws IOException {
         clearPath();
         try(BufferedReader reader=new BufferedReader(new InputStreamReader(file,StandardCharsets.UTF_8))){
             String row;
             while((row=reader.readLine())!=null){
-                String[] a=row.split("\t");
-                if(a.length>1)context.put(a[0],Arrays.copyOfRange(a,1,a.length));
+                int tab=row.indexOf('\t');
+                if(tab>0)context.put(row.substring(0,tab),new Hints(row,tab));
             }
         }
     }
@@ -219,22 +253,18 @@ public final class Decoder {
         if(prefix.isEmpty()||context.isEmpty())return 0;
         // All continuations of a path use the same four suffix lookups.
         if(left.hints==null) {
-            left.hints=new String[Math.min(prefix.length(),4)][];
+            left.hints=new Hints[Math.min(prefix.length(),4)];
             for(int n=1;n<=left.hints.length;n++)
                 left.hints[n-1]=context.get(prefix.substring(prefix.length()-n));
         }
         for(int n=left.hints.length;n>0;n--){
-            String[] items=left.hints[n-1];
+            Hints items=left.hints[n-1];
             if(items==null)continue;
-            for(String item:items){
-                if(item.isEmpty()||text.charAt(0)!=item.charAt(0))continue;
-                int end=item.indexOf('=');
-                if(end<=0)continue;
-                if(text.regionMatches(0,item,0,Math.min(text.length(),end))){
-                    int weight=Integer.parseInt(item.substring(end+1));
-                    double confidence=Math.log1p(weight/12.0);
-                    return confidence * (n==1?.75:1.50) * (end==text.length()?1.0:.7);
-                }
+            char first=text.charAt(0);
+            for(int i=items.initials.indexOf(first);i>=0;i=items.initials.indexOf(first,i+1)){
+                int length=items.end[i]-items.start[i];
+                if(text.regionMatches(0,items.row,items.start[i],Math.min(text.length(),length)))
+                    return items.scores[i]*(length==text.length()?1.0:.7);
             }
         }
         return 0;
@@ -318,16 +348,30 @@ public final class Decoder {
         }
         return values;
     }
-    private List<Word> exact(String key) {
+    private List<Word> exact(String key) {return exact(key,-1);}
+    // If even the first dictionary key >= the probe has another prefix,
+    // extending this span can never match. Remember the boundary, not the
+    // spelling. Only unlocked, uncorrected spans share these bounds.
+    private final int[] deadEnd=new int[48];
+    private List<Word> exact(String key,int start) {
         List<Word> result=cache.get(key);
         if(result!=null)return result;
         int i=lower(key);
-        if(i>=size || compare(key,offset(i))!=0)result=Collections.emptyList();
+        if(i>=size || compare(key,offset(i))!=0){
+            if(start>=0&&key.length()>5&&(i>=size||!hasPrefix(offset(i),key)))
+                deadEnd[start]=start+key.length();
+            result=Collections.emptyList();
+        }
         else result=read(offset(i),64);
         // Do not evict the common short spellings with all the failed
         // substring probes that a long numeric sequence generates.
         if(!result.isEmpty()||key.length()<=5)cache.put(key,result);
         return result;
+    }
+    private boolean hasPrefix(int pos,String key){
+        if(u(pos)<key.length())return false;
+        for(int k=0;k<key.length();k++)if(u(pos+1+k)!=key.charAt(k))return false;
+        return true;
     }
     boolean lexical(String code,Word w) {
         if(w==null||w.used!=code.length())return false;
@@ -368,13 +412,10 @@ public final class Decoder {
     public List<String> after(String s) {
         LinkedHashSet<String> words=new LinkedHashSet<>();
         for(int n=Math.min(4,s.length());n>=1;n--) {
-            String[] items=context.get(s.substring(s.length()-n));
+            Hints items=context.get(s.substring(s.length()-n));
             if(items==null)continue;
-            for(String item:items) {
-                int end=item.indexOf('=');
-                if(words.size()>=5)break;
-                if(end>0 && Integer.parseInt(item.substring(end+1))>=20)words.add(item.substring(0,end));
-            }
+            for(int i=0;i<items.initials.length()&&words.size()<5;i++)
+                if(items.suggest[i])words.add(items.row.substring(items.start[i],items.end[i]));
             if(!words.isEmpty())break;
         }
         for(int n=Math.min(2,s.length());n>=1;n--) {
@@ -742,6 +783,7 @@ public final class Decoder {
     private final List<List<Word>> chart=new ArrayList<>();
     public void clearPath(){
         if(model!=null)model.reset();
+        Arrays.fill(deadEnd,0);
         chart.clear();pathCode="";pathSyllable="";pathPrevious="";
     }
     /** Different word boundaries can produce the same text and reading.
@@ -808,6 +850,7 @@ public final class Decoder {
         int shared=0;
         while(shared<len-1 && shared<pathCode.length() && pathCode.charAt(shared)==code.charAt(shared))shared++;
         while(chart.size()>shared+1)chart.remove(chart.size()-1);
+        for(int i=0;i<pathCode.length();i++)if(deadEnd[i]>shared)deadEnd[i]=0;
         pathCode=code;pathSyllable=syllable;pathPrevious=previous;
         return decode(code,syllable,previous,nine,readings,chart);
     }
@@ -815,6 +858,7 @@ public final class Decoder {
                               Readings readings,List<List<Word>> chart) {
         int len=code.length();
         boolean correcting=readings.correction!=null;
+        boolean plain=readings==Readings.NONE;
         boolean sentence=language!=null && len>=CONTEXT_MIN;
         String personal=recent.get(code);
         boolean longDigits=sentence&&nine&&len>=LONG_DIGITS;
@@ -824,8 +868,9 @@ public final class Decoder {
         // Give long prefixes a chance even when the first two digit keys
         // already have more than a hundred possible single characters.
         for(int end=1;!correcting&&end<len;end++){
+            if(plain&&deadEnd[0]!=0&&end>=deadEnd[0])break;
             int count=0;
-            for(Word word:exact(readings.key(code,0,end))){
+            for(Word word:exact(readings.key(code,0,end),plain?0:-1)){
                 if(word.abbreviated||!readings.accepts(0,word))continue;
                 partial.add(word);
                 if(++count==16)break;
@@ -836,8 +881,8 @@ public final class Decoder {
             chart.add(column);
             for(int start=Math.max(0,end-38);start<end;start++) {
                 List<Word> lefts=chart.get(start);
-                if(lefts.isEmpty())continue;
-                List<Word> matched=exact(readings.key(code,start,end));
+                if(lefts.isEmpty()||(plain&&deadEnd[start]!=0&&end>=deadEnd[start]))continue;
+                List<Word> matched=exact(readings.key(code,start,end),plain?start:-1);
                 int seen=0;
                 for(Word word:matched) {
                     if(!readings.accepts(start,word))continue;
@@ -905,7 +950,7 @@ public final class Decoder {
             int at=lower(code);
             for(int i=at;i<Math.min(at+48,size);i++) {
                 int pos=offset(i),n=u(pos);
-                if(n<len || !utf(pos+1,len).equals(code))break;
+                if(!hasPrefix(pos,code))break;
                 if(n==len || n>len+3)continue;
                 for(Word w:read(pos,2)) {
                     if(!w.abbreviated && readings.accepts(0,w))
@@ -937,7 +982,10 @@ public final class Decoder {
             if(model!=null&&personal==null)chooseSentence(out,nine);
             recover(code,out,distinct);
         }
-        for(Word w:partial)if(distinct.add(w.text) && out.size()<64)out.add(w);
+        for(Word w:partial){
+            if(out.size()>=64)break;
+            if(distinct.add(w.text))out.add(w);
+        }
         return out;
     }
 }

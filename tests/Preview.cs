@@ -49,7 +49,7 @@ internal static class Preview
         Press("恢复默认外观");
         if (opts.CandidateSkin!="system" || opts.CandidateSize!=16 || opts.Vertical || saves!=4)
             throw new InvalidOperationException("Appearance reset");
-        foreach (string label in new[] { "云岫", "星湾", "丹阙", "星轨", "竹笺" })
+        foreach (string label in new[] { "云岫", "星湾", "丹阙", "星轨", "竹笺", "烟汀" })
         {
             widgets.OfType<RadioButton>().Single(b=>b.AccessibleName==label).Checked=true;
             Application.DoEvents();
@@ -80,7 +80,7 @@ internal static class Preview
         e.SetCode("huifu"); Popup("candidate");
         opts.CandidateSkin="dark"; Popup("candidate-dark");
         opts.CandidateSkin="celadon"; Popup("candidate-celadon");
-        foreach (string skin in new[]{ "peaks", "orbit", "palace", "pixel", "bamboo" })
+        foreach (string skin in new[]{ "peaks", "orbit", "palace", "pixel", "bamboo", "mist" })
         {
             opts.CandidateSkin=skin;
             Popup("candidate-"+skin);

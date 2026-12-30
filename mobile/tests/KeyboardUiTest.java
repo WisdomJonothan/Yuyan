@@ -137,18 +137,25 @@ public final class KeyboardUiTest {
     }
     private void palette(Skin skin)throws Exception{
         press("皮肤",skin.label,"完成");
-        if(skin!=Skin.PALACE)return;
-        Field image=field("palaceImage");
-        for(int i=0;i<160&&image.get(ime)==null;i++){
+        if(skin.photo==null)return;
+        java.util.Map<?,?> paintings=(java.util.Map<?,?>)field("paintings").get(ime);
+        for(int i=0;i<160&&paintings.get(skin)==null;i++){
             Thread.sleep(25);Shadows.shadowOf(Looper.getMainLooper()).idle();
         }
-        assertNotNull("palace.jpg",image.get(ime));
+        assertNotNull(skin.photo,paintings.get(skin));
+        assertSame(paintings.get(skin),fieldInBackdrop(keyboard.getBackground()));
+    }
+    private Object fieldInBackdrop(Object backdrop)throws Exception{
+        Field image=Scenery.class.getDeclaredField("painting");
+        image.setAccessible(true);
+        return image.get(backdrop);
     }
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Config(sdk={35},qualifiers="zh-rCN-w393dp-h844dp-port-xhdpi")
     public void illustratedThemes()throws Exception{
-        assertNull(field("palaceImage").get(ime));
-        for(Skin skin:new Skin[]{Skin.PALACE,Skin.PIXEL,Skin.BAMBOO}){
+        java.util.Map<?,?> paintings=(java.util.Map<?,?>)field("paintings").get(ime);
+        assertTrue(paintings.isEmpty());
+        for(Skin skin:new Skin[]{Skin.PALACE,Skin.MIST,Skin.PIXEL,Skin.BAMBOO}){
             palette(skin);
             String name=skin.name().toLowerCase(java.util.Locale.ROOT);
             render(name+"-letters","编辑");
@@ -158,6 +165,10 @@ public final class KeyboardUiTest {
             assertSame("reuse artwork",backdrop,keyboard.getBackground());
             press("×","26 键");
         }
+        assertNotSame(paintings.get(Skin.PALACE),paintings.get(Skin.MIST));
+        Object mist=paintings.get(Skin.MIST);
+        palette(Skin.MIST);
+        assertSame(mist,paintings.get(Skin.MIST));
         ime.getSharedPreferences("settings",Context.MODE_PRIVATE).edit().putInt("hand",2).commit();
         input(InputType.TYPE_CLASS_TEXT);press("皮肤");
         render("skin-picker-compact","键盘皮肤");
@@ -166,7 +177,7 @@ public final class KeyboardUiTest {
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Config(sdk={35},qualifiers="zh-rCN-w844dp-h393dp-land-xhdpi")
     public void illustratedLandscape()throws Exception{
-        for(Skin skin:new Skin[]{Skin.PALACE,Skin.PIXEL,Skin.BAMBOO}){
+        for(Skin skin:new Skin[]{Skin.MIST,Skin.PALACE,Skin.PIXEL,Skin.BAMBOO}){
             palette(skin);spell("nihao");
             render(skin.name().toLowerCase(java.util.Locale.ROOT)+"-landscape","你好",1688,786);
             press("×","九键");digits("64426");press("你好");
@@ -631,7 +642,7 @@ public final class KeyboardUiTest {
         p.edit().putBoolean("autoTheme",false).putBoolean("dark",true).commit();
         input(InputType.TYPE_CLASS_TEXT);assertEquals(Skin.DARK,Skin.read(p));
         int height=measureHeight();
-        for(Skin s:new Skin[]{Skin.VIOLET,Skin.LIGHT,Skin.CELADON,Skin.DARK,Skin.PEAKS,Skin.ORBIT,Skin.PALACE,Skin.PIXEL,Skin.BAMBOO,Skin.SYSTEM}){
+        for(Skin s:new Skin[]{Skin.VIOLET,Skin.LIGHT,Skin.CELADON,Skin.DARK,Skin.PEAKS,Skin.ORBIT,Skin.PALACE,Skin.MIST,Skin.PIXEL,Skin.BAMBOO,Skin.SYSTEM}){
             press("皮肤",s.label,"完成");assertEquals(s,Skin.read(p));
             input(InputType.TYPE_CLASS_TEXT);assertEquals(height,measureHeight());
             assertEquals(s.colors(keyboard.getResources().getConfiguration()).ink,find(keyboard,"a").getCurrentTextColor());

@@ -66,6 +66,6 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-## 0.1.7 外观素材
+## 0.1.8 外观素材
 
-公开版 assets/palace.jpg 为语燕使用 OpenAI 内置图像生成工具创作的红金水墨背景。星轨和竹笺在各端用绘图代码实现，像素燕子为项目原创图形。安装包未包含第三方游戏角色、截图或用户的本地壁纸。
+公开版 assets/palace.jpg 和 assets/mist.jpg 为语燕使用 OpenAI 内置图像生成工具创作的红金水墨与暮色湖景。星轨和竹笺在各端用绘图代码实现，像素燕子为项目原创图形。安装包未包含第三方游戏角色、截图或用户的本地壁纸。

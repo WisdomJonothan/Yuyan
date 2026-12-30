@@ -34,6 +34,8 @@ internal static class Checks
         // the app's settings nor any personal wallpaper participates.
         bool bundled=PalaceArtwork.Get()!=null;
         if(required)Check(bundled,"missing or unreadable Yuyan.Palace.jpg");
+        var lake=PalaceArtwork.Get(true);
+        if(required)Check(lake!=null && lake!=PalaceArtwork.Get(),"independent lake artwork");
         string folder=Path.Combine(Path.GetTempPath(),"YuyanSkin-"+Guid.NewGuid().ToString("N"));
         string path=Path.Combine(folder,"palace.jpg");
         Directory.CreateDirectory(folder);
@@ -46,7 +48,10 @@ internal static class Checks
             }
             PalaceArtwork.Configure(folder);
             var picture=PalaceArtwork.Get();
-            Check(picture?.Width==80 && picture.GetPixel(16,12).G>160,"private image precedence");
+            Check(picture?.Width==80,"private image precedence");
+            var sampleColor=picture.GetPixel(16,12);
+            Check(sampleColor.G>sampleColor.R+35 && sampleColor.G<155,"muted personal background");
+            Check(ReferenceEquals(lake,PalaceArtwork.Get(true)),"personal painting does not replace lake");
             File.WriteAllBytes(path,new byte[]{255,216,0,0,0,0});
             Check(ReferenceEquals(picture,PalaceArtwork.Get()),"same theme reuses the unlocked image");
             PalaceArtwork.Reload();
@@ -65,7 +70,7 @@ internal static class Checks
     private static void PaintTimings()
     {
         using var popup=new CandidateWindow();
-        foreach(string id in new[]{"light","palace","pixel","bamboo"})
+        foreach(string id in new[]{"light","palace","pixel","bamboo","mist"})
         {
             var opts=new Options { CandidateSkin=id,CandidateSize=19 };
             var frame=new Frame(opts,new[]{"你好","拟好","你","呢","尼"});

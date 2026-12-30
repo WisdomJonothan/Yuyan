@@ -9,9 +9,9 @@ artifacts=root/"artifacts"
 cli=argparse.ArgumentParser()
 cli.add_argument("--preview",action="store_true",help="Verify local trial packages separately from the release")
 preview=cli.parse_args().preview
-files=[artifacts/("Yuyan-0.1.7-"+n) for n in ("Windows-x64-Setup.exe","Windows-x64-Portable.zip")]
-files.append(artifacts/("Yuyan-Android-Preview.apk" if preview else "Yuyan-0.1.7-Android.apk"))
-files.append(artifacts/"Yuyan-0.1.7-iOS-Source.zip")
+files=[artifacts/("Yuyan-0.1.8-"+n) for n in ("Windows-x64-Setup.exe","Windows-x64-Portable.zip")]
+files.append(artifacts/("Yuyan-Android-Preview.apk" if preview else "Yuyan-0.1.8-Android.apk"))
+files.append(artifacts/"Yuyan-0.1.8-iOS-Source.zip")
 setup,portable,apk,ios=files
 payload=root/"out/payload.zip"
 with zipfile.ZipFile(payload) as w, zipfile.ZipFile(apk) as a, zipfile.ZipFile(ios) as i, zipfile.ZipFile(portable) as z:
@@ -32,9 +32,10 @@ with zipfile.ZipFile(payload) as w, zipfile.ZipFile(apk) as a, zipfile.ZipFile(i
     if set(z.namelist())!=expected:
         raise ValueError("Unexpected portable package contents")
     verify(z,"Yuyan.exe","out/preview/Yuyan.exe")
-    painting=(root/"assets/palace.jpg").read_bytes()
-    if not painting.startswith(b"\xff\xd8") or any(painting not in folder.read("Yuyan.exe") for folder in (z,w)):
-        raise ValueError("Missing built-in palace artwork")
+    for art in ("palace.jpg", "mist.jpg"):
+        painting=(root/"assets"/art).read_bytes()
+        if not painting.startswith(b"\xff\xd8") or any(painting not in folder.read("Yuyan.exe") for folder in (z,w)):
+            raise ValueError("Missing built-in artwork "+art)
     verify(z,"QuickStart.txt","docs/preview.md")
     if z.read("Yuyan.exe")==w.read("Yuyan.exe"):
         raise ValueError("Portable app must be compiled in practice-only mode")
@@ -49,7 +50,7 @@ with zipfile.ZipFile(payload) as w, zipfile.ZipFile(apk) as a, zipfile.ZipFile(i
                       ("association.bin","data/association.bin"),
                       ("chat.tsv","data/chat.tsv"),("gap.bin","data/gap.bin"),
                       ("usage.bin","data/usage.bin"),
-                      ("palace.jpg","assets/palace.jpg"),
+                      ("palace.jpg","assets/palace.jpg"),("mist.jpg","assets/mist.jpg"),
                       ("symbols.tsv","data/symbols.tsv"),("qwen-context.tsv","data/qwen-context.tsv"),
                       ("Apache-2.0.txt","licenses/Apache-2.0.txt"),("LICENSE.txt","LICENSE"),("NOTICE.txt","NOTICE.md")]:
         verify(a,"assets/"+name,path)
