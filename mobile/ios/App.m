@@ -82,9 +82,12 @@
         [self line:@"使用技巧" style:UIFontTextStyleHeadline shade:UIColor.labelColor],
         [self line:@"• 九键输入 92626，点 zao 或 wan 在「早安」和「晚安」间选。可接着点下一个音节，点 ↶ 撤回一步。\n• 26 键输入 xian，依次点 xi 和 an 选「西安」。点 ⌄ 展开候选，点 × 清空拼音。\n• 打错中间一个键时，左右滑空格移动拼音光标，删除后重新输入。没有拼音时可移动正文光标。\n• 键盘「设置」里可以换皮肤、调整高度和关闭联想。" style:UIFontTextStyleBody shade:UIColor.labelColor]]]];
     [body addArrangedSubview:[self card:@[
-        [self line:@"少打几次，改对一个字" style:UIFontTextStyleHeadline shade:UIColor.labelColor],
-        [self line:@"• 长句点 ⌄ 展开，用「上页」「下页」翻看候选。与首选不同的字会着色。\n• 点「纠错」修改首选，或点候选旁的「改」。选中一个字，换字、换相邻词或切换九键读音。点「上屏」直接输入，点「完成」先保留修改。\n• 在键盘「设置 → 词库与学习」打开科技、办公或工程词库。试试输入 sdxx 或九键 7399，在候选中选「深度学习」。" style:UIFontTextStyleBody shade:UIColor.labelColor]]]];
-    [body addArrangedSubview:[self line:@"个人学习默认关闭。开启后，在本机保存最多 256 个主动点选的 2–6 字词和对应输入码。再次输入同样的全拼或简拼时，优先显示已选词。关闭后保留记录，可在「词库与学习」中清除。隐私模式清除会话记忆，暂停联想和个人学习，不使用已存词。键盘不读取宿主文档或剪贴板。" style:UIFontTextStyleFootnote shade:UIColor.secondaryLabelColor]];
+        [self line:@"一次修改多处" style:UIFontTextStyleHeadline shade:UIColor.labelColor],
+        [self line:@"• 点 ⌄ 展开长句，翻页查看与首选不同的字。\n• 点「纠错」或候选旁的「改」。选中一个字，换字、换相邻词或切换九键读音。\n• 点「联改」预览多处修改，着色的字会一起替换。点「撤销」退回上一步。点「上屏」直接输入，点「完成」先保留修改。" style:UIFontTextStyleBody shade:UIColor.labelColor]]]];
+    [body addArrangedSubview:[self card:@[
+        [self line:@"让常用名字出现在整句里" style:UIFontTextStyleHeadline shade:UIColor.labelColor],
+        [self line:@"• 在键盘「设置 → 词库与学习」开启个人学习。纠错时点名字的第一个字，点「记词」，再点最后一个字，确认要记的词。\n• 单独用全拼选过一次的短词会出现在备选句里。点选两次或主动记词，遇到相同读音时优先显示。点「还原」可恢复原来的候选。\n• 还可单独打开科技、办公或工程词库。试试输入 sdxx 或九键 7399 选「深度学习」。" style:UIFontTextStyleBody shade:UIColor.labelColor]]]];
+    [body addArrangedSubview:[self line:@"个人学习默认关闭。开启后仅在本机保存最多 256 个主动点选或记住的 2–6 字词、输入码、全拼读音和确认状态。关闭后保留记录。可在「管理已学词」逐条忘记，也可全部清除。隐私模式清除会话记忆，暂停联想和个人学习，不使用已存词。键盘不读取宿主文档或剪贴板。" style:UIFontTextStyleFootnote shade:UIColor.secondaryLabelColor]];
     UIButton *notice=[UIButton buttonWithType:UIButtonTypeSystem];
     [notice setTitle:@"开源许可与致谢" forState:UIControlStateNormal];
     [notice addTarget:self action:@selector(notice) forControlEvents:UIControlEventTouchUpInside];

@@ -31,6 +31,8 @@ public class YuyanIME extends InputMethodService {
     private Decoder model;
     private TermLexicon terms;
     private PersonalWords learned;
+    private Decoder.Word personal;
+    private boolean suppressPersonal;
     private WordEditor editing;
     private Decoder.Word revised;
     private boolean active;
@@ -71,6 +73,11 @@ public class YuyanIME extends InputMethodService {
                 catch(IOException e){android.util.Log.w("Yuyan","Optional language table unavailable",e);}
                 try{loaded.loadTriples(map("triples.bin"));}
                 catch(IOException e){android.util.Log.w("Yuyan","Optional phrase table unavailable",e);}
+                try{
+                    loaded.loadSentence(map("sentence.bin"));
+                    loaded.loadAssociations(map("association.bin"));
+                }
+                catch(IOException e){android.util.Log.w("Yuyan","Optional sentence model unavailable",e);}
                 TermLexicon packs=loadTerms();
                 for(char digit='2';digit<='9';digit++)loaded.lookup(String.valueOf(digit),"","");
                 Map<String,String[]> extra=new HashMap<>();
@@ -96,8 +103,89 @@ public class YuyanIME extends InputMethodService {
         // a private editor, including a password or no-learning field.
         if(!active || incognito || secret || !prefs.getBoolean("learnWords",false))return;
         learned=new PersonalWords();
-        learned.load(getSharedPreferences("learned",MODE_PRIVATE).getString("words",""));
+        SharedPreferences store=getSharedPreferences("learned",MODE_PRIVATE);
+        learned.load(store.getString("words",""),store.getString("readings",""));
     }
+    private boolean learningActive(){
+        if(!active||incognito||secret||learned==null||!prefs.getBoolean("learnWords",false)||
+                prefs.getBoolean("private",false))return false;
+        int version=prefs.getInt("resetVersion",0);
+        if(version!=resetVersion){
+            resetVersion=version;loadLearning();if(model!=null)model.forget();
+        }
+        return learned!=null;
+    }
+    private void saveWords(){
+        getSharedPreferences("learned",MODE_PRIVATE).edit()
+                .putString("words",learned.save()).putString("readings",learned.readings()).apply();
+    }
+    private void rememberWord(WordEditor draft){
+        if(editing!=draft||!learningActive())return;
+        Decoder.Word selection=draft.word();
+        if(selection==null)return;
+        String letters=selection.spelling.replace("'","");
+        String key=nine?Decoder.digits(letters):letters;
+        if(!learned.learn(key,selection,true)){
+            Toast.makeText(this,"请选择 2–6 个字，最长 24 键",Toast.LENGTH_SHORT).show();return;
+        }
+        saveWords();draft.stopNaming();
+        Toast.makeText(this,"已记住选中的词，可在设置中单独删除",Toast.LENGTH_SHORT).show();
+        refresh();
+    }
+    private void naming(LinearLayout lines,WordEditor draft){
+        Decoder.Word word=draft.word();
+        TextView hint=key(row(lines,keyHeight),word==null?
+                (draft.anchor<0?"点上面的第一个字，再点末字":"再点另一端，选择 2–6 个字"):
+                word.text+"   "+word.spelling.replace('\'',' '),1,17,bg,()->{});
+        hint.setClickable(false);
+        LinearLayout actions=row(lines,keyHeight);
+        key(actions,"取消选词",1,16,aux,()->{
+            if(draft==editing){draft.stopNaming();refresh();}
+        });
+        if(word!=null)key(actions,"记住这个词",1,16,actionKey,()->rememberWord(draft));
+        TextView note=key(row(lines,keyHeight),"只保存选中部分及其拼音，限本机此键盘",1,14,bg,()->{});
+        note.setClickable(false);
+    }
+    private void quickLetters(LinearLayout group,Decoder.Word word){
+        for(int i=0;i<word.text.length();i++){
+            int index=i;
+            String letter=word.text.substring(i,i+1);
+            TextView v=button(letter,17,ink,mint,()->editCandidate(word,index));
+            v.setContentDescription("改首选第"+(index+1)+"字 "+letter);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(34),-1);
+            lp.setMargins(0,dp(1),dp(2),dp(1));group.addView(v,lp);
+        }
+    }
+    private void review(LinearLayout lines,WordEditor draft){
+        LinearLayout confirm=row(lines,keyHeight);
+        TextView preview=key(confirm,draft.text(),4,18,normal,()->{});
+        preview.setMaxLines(2);preview.setClickable(false);
+        highlight(preview,draft.original(),draft.text());
+        key(confirm,"上屏",1,16,actionKey,()->commitDraft(draft));
+        int count=0;
+        for(WordEditor.Link link:draft.links(choices)){
+            count++;
+            LinearLayout offer=row(lines,keyHeight);
+            Runnable combine=()->{
+                if(draft!=editing||secret)return;
+                draft.apply(link);drawStrip();drawKeys();
+            };
+            String tag=link.repeat?"同改 "+link.count+" 处":"再改 "+link.count+" 处";
+            key(offer,tag,1,14,mint,combine);
+            TextView suggestion=key(offer,link.text,3,17,normal,combine);
+            suggestion.setMaxLines(2);highlight(suggestion,draft.text(),link.text);
+            suggestion.setContentDescription(tag+"，预览 "+link.text);
+        }
+        if(count==0)key(row(lines,keyHeight),"点上方的字可以继续改",1,15,bg,()->{}).setClickable(false);
+        LinearLayout actions=row(lines,keyHeight);
+        key(actions,"撤回上步",1,15,aux,()->{
+            if(draft==editing){draft.undo();drawStrip();drawKeys();}
+        });
+        key(actions,"放弃修改",1,15,aux,()->{
+            if(draft==editing){clearRepairs();expanded=false;refresh();}
+        });
+    }
+
     private void readSettings(){
         nine=prefs.getBoolean("nine",false);
         remember=prefs.getBoolean("memory",true);
@@ -323,7 +411,7 @@ public class YuyanIME extends InputMethodService {
         }
     }
     private void clearRepairs(){
-        correction=null;repairs=null;editing=null;revised=null;
+        correction=null;repairs=null;editing=null;revised=null;personal=null;suppressPersonal=false;
     }
     private void updateFilter(String value){
         correction=null;editing=null;revised=null;
@@ -375,7 +463,10 @@ public class YuyanIME extends InputMethodService {
             else if(revised!=null)choices.add(revised);
             else{
                 choices.addAll(ordinary(code,prior));
-                if(learned!=null && filter.isEmpty())learned.promote(code,choices);
+                if(!suppressPersonal && filter.isEmpty() && learningActive()
+                        && !pins.contains(pinKey()) && (nine?!digitPhrases.containsKey(code):shortcut()==null)){
+                    if(!learned.promote(code,choices))personal=learned.embed(code,choices);
+                }
             }
             return;
         }
@@ -417,7 +508,7 @@ public class YuyanIME extends InputMethodService {
     }
     private void drawStrip(){
         if(strip==null)return;
-        strip.removeAllViews();choices.clear();jumps=null;
+        strip.removeAllViews();choices.clear();jumps=null;personal=null;
         // Keep the key rows in one place as composition starts and ends.
         int header=landscape?28:36, height=landscape?40:48;
         if(page==SKINS){
@@ -466,8 +557,11 @@ public class YuyanIME extends InputMethodService {
             }
             LinearLayout pre=row(strip,header);
             LinearLayout group=scrolling(pre);
+            if(expanded&&repairs==null&&correction==null&&revised==null&&pinned.isEmpty()&&
+                    !choices.isEmpty() && choices.get(0).text.length()>=5 && WordEditor.supports(code,choices.get(0)))
+                quickLetters(group,choices.get(0));
             String py=choices.isEmpty()?code:choices.get(0).spelling.replace('\'',' ');
-            String preview=editing!=null && editing.selected>=0?
+            String preview=editing!=null && editing.naming?"选词记忆":editing!=null && editing.selected>=0?
                     "第 "+(editing.selected+1)+" 字  "+editing.sound():markedCode();
             if(repairs==null && nine && filter.isEmpty() && !py.equals(code) && code.length()<=8)preview+="   "+py;
             TextView raw=chip(group,preview,true,14,()->{caret=code.length();updateFilter("");});
@@ -476,7 +570,7 @@ public class YuyanIME extends InputMethodService {
             if(!choices.isEmpty() && choices.get(0).text.equals(pinned))
                 chip(group,"已置顶",false,13,()->Toast.makeText(this,"长按候选取消置顶",Toast.LENGTH_SHORT).show());
             if(repairs!=null){
-                String help=editing==null?"选一处读音":editing.selected>=0?"选字或词":editing.changed()?"可继续改字":"点字替换";
+                String help=editing==null?"选一处读音":editing.naming?"点词语的首尾两字":editing.selected>=0?"选字或词":editing.changed()?"可继续改字":"点字替换";
                 TextView title=chip(group,help,false,14,()->{});
                 title.setClickable(false);
             }else if(revised!=null){
@@ -487,9 +581,25 @@ public class YuyanIME extends InputMethodService {
             else if(!py.equals(code))chip(group,py,false,14,()->{
                 caret=code.length();drawStrip();if(expanded)drawKeys();
             });
+            if(editing!=null && !editing.naming && editing.text().length()>=2 && learningActive()){
+                WordEditor draft=editing;
+                TextView learn=button("记词",14,ink,mint,()->{
+                    if(editing!=draft||!learningActive())return;
+                    draft.startNaming();
+                    refresh();
+                });
+                learn.setContentDescription("在句中选择要记住的短词");
+                pre.addView(learn,new LinearLayout.LayoutParams(dp(48),-1));
+            }else if(personal!=null && repairs==null){
+                TextView restore=button(choices.get(0)==personal?"已学 · 还原":"已学 · 收起",13,ink,mint,()->{
+                    suppressPersonal=true;refresh();
+                });
+                restore.setContentDescription("本次不应用已记住的词");
+                pre.addView(restore,new LinearLayout.LayoutParams(dp(84),-1));
+            }
             boolean canEdit=!choices.isEmpty() && (WordEditor.supports(code,choices.get(0))
                     || (nine && code.length()>=4 && !choices.get(0).abbreviated && choices.get(0).used==code.length()));
-            if(!secret && model!=null && code.indexOf('\'')<0 &&
+            if(!secret && model!=null && (editing==null || !editing.naming) && code.indexOf('\'')<0 &&
                     (repairs!=null || correction!=null || revised!=null || (pinned.isEmpty() && canEdit))){
                 boolean done=editing!=null && editing.changed();
                 boolean undo=revised!=null || correction!=null;
@@ -556,14 +666,13 @@ public class YuyanIME extends InputMethodService {
         // the spelling or learn a choice until the write has succeeded.
         if(secret || !choices.contains(w) || !commit(w.text))return false;
         boolean custom=nine?digitPhrases.getOrDefault(code,Collections.emptyList()).contains(w.text):w.text.equals(shortcut());
-        if(model!=null&&remember&&!incognito&&!custom&&w.used==code.length()&&code.indexOf('\'')<0)model.remember(code,w.text);
-        if(manual && learned!=null && active && !incognito && !custom &&
-                prefs.getBoolean("learnWords",false) && !prefs.getBoolean("private",false) &&
-                !w.text.equals(pins.getString(pinKey(),""))){
-            if(resetVersion!=prefs.getInt("resetVersion",0))loadLearning();
-            if(learned!=null && learned.learn(code,w))
-                getSharedPreferences("learned",MODE_PRIVATE).edit().putString("words",learned.save()).apply();
-        }
+        // Both memory modes require a deliberate dictionary selection.
+        // Unknown names can only be added with the explicit range picker.
+        boolean eligible=manual && active && !incognito && !custom && w!=personal && model!=null &&
+                w.text.length()<=6 && code.indexOf('\'')<0 && !w.text.equals(pins.getString(pinKey(),"")) &&
+                (model.lexical(code,w)||(terms!=null&&terms.lexical(code,w,termMask)));
+        if(eligible && remember)model.remember(code,w.text);
+        if(eligible && w.text.length()>=2 && learningActive() && learned.learn(code,w))saveWords();
         clearRepairs();consumePrefix(w.used);
         boolean was=expanded;expanded=false;drawStrip();if(was)drawKeys();
         return true;
@@ -938,12 +1047,15 @@ public class YuyanIME extends InputMethodService {
         for(int i=0;i<text.length();i++){
             int index=i;
             String c=text.substring(i,i+1);
-            TextView tile=chip(letters,c,i==draft.selected,21,()->{
+            boolean marked=draft.naming && draft.anchor>=0 && i>=draft.anchor && i<=Math.max(draft.anchor,draft.limit);
+            TextView tile=chip(letters,c,marked||i==draft.selected,21,()->{
                 if(editing!=draft)return;
-                draft.selected=index;drawStrip();drawKeys();
+                if(draft.naming)draft.mark(index);else draft.selected=index;
+                drawStrip();drawKeys();
             });
             tile.setContentDescription("第"+(i+1)+"字 "+c+"，点按替换");
-            if(i==draft.selected)selected=tile;
+            if(draft.naming)tile.setContentDescription("选词第"+(i+1)+"字 "+c);
+            if(i==draft.selected||marked)selected=tile;
         }
         if(selected!=null){
             TextView target=selected;
@@ -952,10 +1064,10 @@ public class YuyanIME extends InputMethodService {
     }
     // A deliberate request to edit a non-leading candidate should keep
     // that entire sentence, not quietly switch back to the decoder's first.
-    private void editCandidate(Decoder.Word word){
+    private void editCandidate(Decoder.Word word,int index){
         if(model==null || secret || !choices.contains(word) || !WordEditor.supports(code,word))return;
         editing=new WordEditor(code,filter,word);
-        editing.selected=0;repairs=Collections.emptyList();
+        editing.selected=index;repairs=Collections.emptyList();
         expanded=true;refresh();
     }
     private void commitDraft(WordEditor draft){
@@ -1052,7 +1164,7 @@ public class YuyanIME extends InputMethodService {
             enablePin(choice,w);
             if(!secret && (incognito || !w.text.equals(pins.getString(pinKey(),""))) &&
                     WordEditor.supports(code,w) && correction==null && code.indexOf('\'')<0){
-                TextView edit=key(line,"改",1,15,mint,()->editCandidate(w));
+                TextView edit=key(line,"改",1,15,mint,()->editCandidate(w,0));
                 edit.setContentDescription("修改第 "+(i+1)+" 条候选 "+w.text);
             }
         }
@@ -1073,21 +1185,11 @@ public class YuyanIME extends InputMethodService {
         body.addView(sv,new LinearLayout.LayoutParams(-1,dp(keyHeight*4)));
         if(repairs!=null){
             sv.setVerticalScrollBarEnabled(true);
+            if(manual && editing.naming){naming(lines,editing);return;}
             if(manual && editing.selected>=0){replacements(lines);return;}
-            if(manual && (editing.changed()||repairs.isEmpty())){
-                if(editing.changed()){
-                    WordEditor draft=editing;
-                    LinearLayout confirm=row(lines,keyHeight);
-                    TextView preview=key(confirm,draft.text(),4,18,normal,()->{});
-                    preview.setMaxLines(2);preview.setClickable(false);
-                    key(confirm,"上屏",1,16,actionKey,()->commitDraft(draft));
-                }
-                LinearLayout hint=row(lines,keyHeight);
-                TextView next=key(hint,"点上面的字，换成其他候选",1,15,bg,()->{});
-                next.setClickable(false);
-                if(editing.changed())key(row(lines,keyHeight),"放弃修改",1,16,aux,()->{
-                    clearRepairs();expanded=false;refresh();
-                });
+            if(manual && editing.changed()){review(lines,editing);return;}
+            if(manual && repairs.isEmpty()){
+                key(row(lines,keyHeight),"点上面的字，换成其他候选",1,15,bg,()->{}).setClickable(false);
                 return;
             }
             for(Decoder.Correction item:repairs){

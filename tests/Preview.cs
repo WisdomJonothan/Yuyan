@@ -96,6 +96,7 @@ internal static class Preview
         e.SetCode("bangwodaibeikafei"); Popup("sentence");
         e.Handle(Keys.OemMinus); Popup("sentence-original");
         e.Handle(Keys.OemMinus);
+        if(e.Choices[0].Text=="帮我带杯咖啡")e.Handle(Keys.OemMinus);
         e.Click(Engine.EditPickBase+3); Popup("edit");
         int cup=e.Choices.FindIndex(c=>c.Text=="杯");
         if(cup<0)throw new Exception("replacement");
@@ -104,6 +105,10 @@ internal static class Preview
         opts.CandidateSkin="orbit";
         e.SetCode("womenxuyaozaitaolunyixia"); Popup("variants");
         opts.CandidateSkin="light";
+        e.SetCode("tabatademimigaosulewo");e.Click(Engine.EditPickBase); Popup("multiple");
+        e.Reset();e.SetCode("liming");e.Handle(Keys.D2);
+        e.SetCode("wozhengzaidengliminghuijia"); Popup("preferred");
+        e.ClearMemory();
         e.SetCode("nihao"); Popup("hello");
         e.SetCode("huifu"); e.Handle(Keys.Left); Popup("cursor");
         opts.CandidateSkin="dark";

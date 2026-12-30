@@ -7,15 +7,14 @@ using System.Text;
 namespace Yuyan;
 
 // Search for a different reading of one or two adjacent characters without
-// starting another Rime conversion. Inputs and proposed sentences live only
-// for this call. The only shared data are the shipped dictionaries.
+// starting another Rime conversion. The only shared data are the shipped
+// dictionaries. Cached scores belong to one engine and one composition.
 internal sealed class SentenceRecall
 {
-    internal static readonly SentenceRecall Shared=new();
-    private readonly Dictionary<string,string> readings=new(StringComparer.Ordinal);
+    private static readonly Dictionary<string,string> readings=new(StringComparer.Ordinal);
     private readonly Lexicon lexicon=Lexicon.Instance;
     private readonly Collocations language=Collocations.Shared;
-    private SentenceRecall()
+    static SentenceRecall()
     {
         using var stream=typeof(SentenceRecall).Assembly.GetManifestResourceStream("Yuyan.Readings.tsv");
         using var reader=new StreamReader(stream,Encoding.UTF8);
@@ -27,10 +26,45 @@ internal sealed class SentenceRecall
         }
     }
 
+    private sealed class Window
+    {
+        internal ulong Left;
+        internal uint Right;
+        internal string Current,Next;
+        internal Edit[] Changes;
+    }
+    private readonly Window[] windows=new Window[24];
+    private readonly SentenceModel.Scorer scorer=SentenceModel.Shared==null ? null :
+        new SentenceModel.Scorer(SentenceModel.Shared);
+    internal void Clear()
+    {
+        Array.Clear(windows,0,windows.Length);
+        scorer?.Clear();
+        Array.Clear(cacheKey,0,cacheKey.Length);
+        Array.Clear(cacheScore,0,cacheScore.Length);
+    }
+
+    internal static bool Matches(string[] units,int start,string word)
+    {
+        if(start<0 || start+word.Length>units.Length)return false;
+        for(int i=0;i<word.Length;i++)
+            if(!readings.TryGetValue(units[start+i],out string letters) || letters.IndexOf(word[i])<0)
+                return false;
+        return true;
+    }
+
+    // Reuse exactly matched triples during this composition only.
+    // A collision just replaces one entry. All keys use a nonzero c.
+    private readonly ulong[] cacheKey=new ulong[4096];
+    private readonly double[] cacheScore=new double[4096];
     private double Transition(char a,char b,char c)
     {
+        ulong key=((ulong)a<<32)|((ulong)b<<16)|c;
+        int pos=(a*101+b*31+c)&4095;
+        if(cacheKey[pos]==key)return cacheScore[pos];
+        cacheKey[pos]=key;
         int count=lexicon.PairFrequency(b,c);
-        return language.Step(a,b,c)+(count>0 ? 1+.3*Math.Log(count/1200.0) : 0);
+        return cacheScore[pos]=language.Step(a,b,c)+(count>0 ? 1+.3*Math.Log(count/1200.0) : 0);
     }
 
     private readonly struct Edit
@@ -62,6 +96,61 @@ internal sealed class SentenceRecall
         return false;
     }
 
+    // Recheck only promising local changes on page one. Both the cheap
+    // neighbouring-character score and the whole-sentence model must
+    // agree. No word added by a pin, explicit choice or prior promotion
+    // can be displaced here. Neither hidden state nor text leaves the app.
+    private void Recheck(List<Choice> result,string[] parts)
+    {
+        string head=result[0].Text;
+        if(scorer==null || head.Length<5)return;
+        int best=0;
+        double improvement=3,baseline=double.NaN,prior=double.NaN,related=0;
+        for(int i=1;i<Math.Min(Engine.PageSize,result.Count);i++)
+        {
+            var item=result[i];
+            if(item.Index!=Choice.Variant && item.Index!=Choice.Sentence)continue;
+            string text=item.Text;
+            int first=0,last=head.Length-1;
+            while(first<head.Length && head[first]==text[first])first++;
+            if(first==head.Length)continue;
+            while(head[last]==text[last])last--;
+            if(last-first>1)continue;
+            var change=new Edit(first,text[first],last==first ? '\0' : text[last],0);
+            if(Protect(head,change) || !Matches(parts,first,text.Substring(first,last-first+1)) ||
+                !SentenceModel.Shared.Known(head[first]) || !SentenceModel.Shared.Known(head[last]) ||
+                !SentenceModel.Shared.Known(text[first]) || !SentenceModel.Shared.Known(text[last]))continue;
+            int before=0,after=0;
+            for(int j=Math.Max(0,first-1);j<=last && j+1<head.Length;j++)
+            {
+                before=Math.Max(before,lexicon.PairFrequency(head[j],head[j+1]));
+                after=Math.Max(after,lexicon.PairFrequency(text[j],text[j+1]));
+            }
+            // Avoid destroying an established word. A one-character
+            // change can also turn a name into a more frequent homophone.
+            if(before>10000 && after*4.0<before)continue;
+            if(first==last && (before>0 && after==0 || before>50000 && after>2.0*before))continue;
+            if(double.IsNaN(prior))
+            {
+                prior=language.Score(head);
+                related=SentenceModel.Shared.Association(head);
+            }
+            double gain=language.Score(text)-prior;
+            double context=SentenceModel.Shared.Association(text)-related;
+            if(gain+.6*context<2.5)continue;
+            if(before>10000 && after>5.0*before && gain<3)continue;
+            if(double.IsNaN(baseline))baseline=scorer.Score(head);
+            double delta=scorer.Score(text)-baseline;
+            if(delta<1)continue;
+            double score=.35*(delta+gain)+.6*context-.1*Math.Max(0,i-1);
+            if(score>improvement){ improvement=score;best=i; }
+        }
+        if(best==0)return;
+        var promoted=result[best];
+        result.RemoveAt(best);
+        result.Insert(0,promoted);
+    }
+
     internal List<Choice> Expand(string[] parts,List<Choice> choices,bool allowPromotion)
     {
         string original=choices[0].Text;
@@ -84,8 +173,21 @@ internal sealed class SentenceRecall
         for(int i=0;i<length;i++)
         {
             char a=Get(i-2), b=Get(i-1), c=Get(i), d=Get(i+1), e=Get(i+2), f=Get(i+3);
-            double baseline=prefix[Math.Min(length+1,i+3)]-prefix[i];
             string current=alphabet[i],next=i+1<length ? alphabet[i+1] : "";
+            // The pair/triple scores for either edit only depend on this
+            // six-character window and the two current readings. Rime can
+            // re-segment earlier text, so verify all of it on every hit.
+            ulong leftKey=((ulong)a<<48)|((ulong)b<<32)|((ulong)c<<16)|d;
+            uint rightKey=((uint)e<<16)|f;
+            var saved=windows[i];
+            if(saved!=null && saved.Left==leftKey && saved.Right==rightKey &&
+               saved.Current==current && saved.Next==next)
+            {
+                proposed.AddRange(saved.Changes);
+                continue;
+            }
+            int from=proposed.Count;
+            double baseline=prefix[Math.Min(length+1,i+3)]-prefix[i];
             for(int j=0;j<Math.Min(current.Length,14);j++)
             {
                 char x=current[j];
@@ -107,6 +209,9 @@ internal sealed class SentenceRecall
                     proposed.Add(new Edit(i,x,y,pair-.15*(j+k)-.6));
                 }
             }
+            var changes=new Edit[proposed.Count-from];
+            proposed.CopyTo(from,changes,0,changes.Length);
+            windows[i]=new Window{ Left=leftKey,Right=rightKey,Current=current,Next=next,Changes=changes };
         }
         proposed.Sort((a,b)=>b.Score.CompareTo(a.Score));
         if(proposed.Count==0 || proposed[0].Score < -6)return null;
@@ -180,6 +285,7 @@ internal sealed class SentenceRecall
                 result.Insert(0,best);
             }
         }
+        if(allowPromotion && result[0]==choices[0])Recheck(result,parts);
         return result;
     }
 }

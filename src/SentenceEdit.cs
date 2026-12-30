@@ -16,9 +16,14 @@ internal sealed partial class Engine
         internal List<Choice> Choices;
         internal string Hint,Source;
         internal bool HasMore;
+        internal int Start;
+        internal string Selected;
     }
-    private Snapshot edit,undo;
+    private Snapshot edit;
+    private readonly List<Snapshot> history=new();
+    internal int EditCount=>history.Count;
     internal bool Editing => edit!=null;
+    internal string EditingHead=>edit?.Choices[0].Text;
     internal bool CanCorrect => !Editing && Composing && !Partial && !isTool && !settings.Double &&
         Page==0 && Highlight==0 && units.Length>=3 && units.Length<=24 &&
         Choices.Count>0 && Choices[0].Text.Length==units.Length && Choices[0].Text.All(Prediction.Han) &&
@@ -37,7 +42,8 @@ internal sealed partial class Engine
 
     private void ClearCorrection()
     {
-        edit=undo=null;
+        edit=null;
+        history.Clear();
         units=Array.Empty<string>();
     }
     private int UnitAtCursor()
@@ -81,7 +87,45 @@ internal sealed partial class Engine
         Choices=Choices.Select((choice,index)=>new {choice,
             score=Collocations.Shared.Score(text.Remove(at,choice.Text.Length).Insert(at,choice.Text))-.9*index})
             .OrderByDescending(x=>x.score).Select(x=>x.choice).ToList();
+        if(!Private && settings.Sentence && settings.Scheme==0 && history.Count==0 && text.Length>=4)
+            Combine(text,at);
         HasMore=Choices.Count>PageSize;
+    }
+
+    // After the user points to one error, compose a small number of
+    // whole-sentence choices with a second, disjoint correction. They
+    // are previews and need the same explicit confirmation as other edits.
+    private void Combine(string head,int at)
+    {
+        var seen=new HashSet<string>(edit.Choices.Select(c=>c.Text));
+        var pairs=new List<(string Text,double Score)>();
+        for(int j=1;j<Math.Min(20,edit.Choices.Count);j++)
+        {
+            var donor=edit.Choices[j];
+            if(donor.Index!=Choice.Variant && donor.Index!=Choice.Preferred)continue;
+            string text=donor.Text;
+            if(text.Length!=head.Length || text[at]!=head[at])continue;
+            int first=0,last=text.Length-1;
+            while(first<text.Length && head[first]==text[first])first++;
+            if(first==text.Length)continue;
+            while(head[last]==text[last])last--;
+            if(last-first>1 || first<=at && last>=at)continue;
+            for(int i=0;i<Math.Min(5,Choices.Count);i++)
+            {
+                string change=Choices[i].Text;
+                if(first>=at && first<at+change.Length || !SentenceRecall.Matches(units,at,change))continue;
+                string result=text.Remove(at,change.Length).Insert(at,change);
+                if(!seen.Add(result))continue;
+                double score=Collocations.Shared.Score(result)-.9*i-.2*j;
+                pairs.Add((result,score));
+            }
+        }
+        int slot=PageSize-1;
+        foreach(var pair in pairs.OrderByDescending(x=>x.Score).Take(3))
+        {
+            Choices.Insert(Math.Min(slot,Choices.Count),new Choice(pair.Text,Choice.CombinedEdit));
+            slot+=PageSize;
+        }
     }
     private void Restore(Snapshot snapshot)
     {
@@ -90,19 +134,38 @@ internal sealed partial class Engine
         edit=null;
     }
     private void CancelCorrection()=>Restore(edit);
-    private void ReplaceAt(string word)
+    private void ReplaceAt(Choice item)
     {
-        string sentence=edit.Choices[0].Text.Remove(editAt,word.Length).Insert(editAt,word);
-        undo=edit;
+        string word=item.Text;
+        bool combined=item.Index==Choice.CombinedEdit;
+        string sentence=combined ? word : edit.Choices[0].Text.Remove(editAt,word.Length).Insert(editAt,word);
+        edit.Start=editAt;
+        // Never infer a personal word from an automatic full sentence.
+        if(!combined && word.Length==2)edit.Selected=word;
+        if(history.Count==24)history.RemoveAt(0);
+        history.Add(edit);
         CancelCorrection();
-        Choices=Choices.Where(c=>c.Text!=sentence && c.Index!=Choice.Variant).ToList();
+        Choices=Choices.Where(c=>c.Text!=sentence && c.Index!=Choice.Variant && c.Index!=Choice.Preferred).ToList();
         Choices.Insert(0,new Choice(sentence,Choice.Sentence));
         Source="已改"; Hint=""; HasMore=Choices.Count>PageSize;
     }
     private bool UndoCorrection()
     {
-        if (undo==null)return false;
-        Restore(undo);undo=null;
+        if (history.Count==0)return false;
+        int last=history.Count-1;
+        Restore(history[last]);history.RemoveAt(last);
         return true;
+    }
+
+    private void ConfirmCorrections(string final)
+    {
+        foreach(var step in history)
+        {
+            if(step.Selected==null || string.CompareOrdinal(final,step.Start,step.Selected,0,2)!=0 ||
+                !SentenceRecall.Matches(units,step.Start,step.Selected))continue;
+            string code=string.Join("",units,step.Start,2);
+            RememberForSentences(code,step.Selected);
+            if(settings.Learn)learned.Remember("0/"+code,step.Selected);
+        }
     }
 }

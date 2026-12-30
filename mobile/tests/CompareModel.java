@@ -26,17 +26,22 @@ public final class CompareModel {
         }
         return d[b.length()];
     }
-    public static void main(String[] args)throws IOException{
+    public static void main(String[] args)throws Exception{
         String root="out/mobile/";
         List<String> rows=Files.readAllLines(Paths.get(args[0]));
         ByteBuffer words=map(root+"pinyin.yym"),joins=map("out/data/joins.bin");
         System.out.println("mode,layout,tasks,first,five,edits");
-        for(String variant:new String[]{"noTables","noQwen","noTriples","full"}){
+        for(String variant:new String[]{"noTables","noQwen","noTriples","noSentence","noAssociation","full"}){
             Decoder d=new Decoder(words,joins,new FileInputStream(root+"syllables.txt"),new FileInputStream(root+"follow.tsv"));
             if(!variant.equals("noQwen"))d.loadContext(new FileInputStream("data/qwen-context.tsv"));
             if(!variant.equals("noTables")){
                 d.loadLanguage(map("data/pairs.bin"));
                 if(!variant.equals("noTriples"))d.loadTriples(map("data/triples.bin"));
+                if(!variant.equals("noSentence")&&Files.exists(Paths.get("data/sentence.bin"))){
+                    Decoder.class.getMethod("loadSentence",ByteBuffer.class).invoke(d,map("data/sentence.bin"));
+                    if(!variant.equals("noAssociation"))
+                        Decoder.class.getMethod("loadAssociations",ByteBuffer.class).invoke(d,map("data/association.bin"));
+                }
             }
             for(boolean nine:new boolean[]{true,false}){
                 int count=0,top=0,five=0,err=0;

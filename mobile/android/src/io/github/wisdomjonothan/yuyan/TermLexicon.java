@@ -49,6 +49,15 @@ public final class TermLexicon {
             }
         }
     }
+    // An explicitly selected standalone pack entry can be remembered,
+    // including its initials. Never classify a composed sentence as a term.
+    boolean lexical(String code,Decoder.Word word,int mask) {
+        if(word==null||mask==0||word.used!=code.length())return false;
+        List<Entry> entries=(word.abbreviated?shortcuts:full).get(code);
+        if(entries!=null)for(Entry term:entries)
+            if((term.group&mask)!=0&&term.text.equals(word.text)&&term.spelling.equals(word.spelling))return true;
+        return false;
+    }
     private static Decoder.Word fragment(Decoder decoder,String code,String previous) {
         if(code.isEmpty())return new Decoder.Word("","",0,0,false);
         for(Decoder.Word w:decoder.lookup(code,"",previous))

@@ -98,6 +98,10 @@ public final class EditCoverage {
                 new FileInputStream(folder+"syllables.txt"),new FileInputStream(folder+"follow.tsv"));
         model.loadContext(new FileInputStream("data/qwen-context.tsv"));
         model.loadLanguage(map("data/pairs.bin"));model.loadTriples(map("data/triples.bin"));
+        if(Files.isRegularFile(Paths.get("data/sentence.bin"))){
+            Decoder.class.getMethod("loadSentence",ByteBuffer.class).invoke(model,map("data/sentence.bin"));
+            Decoder.class.getMethod("loadAssociations",ByteBuffer.class).invoke(model,map("data/association.bin"));
+        }
         List<String> lines=Files.readAllLines(Paths.get(args[2]),StandardCharsets.UTF_8);
         Adapter adapter=new Adapter();
         for(boolean nine:new boolean[]{false,true}){

@@ -10,7 +10,7 @@ import static org.junit.Assert.*;
  * No saved vocabulary, custom phrases or term packs. Stop on an unavailable
  * correction, recording the attempted taps and a failure instead of silently
  * switching to a different spelling or dropping that task. */
-public final class DailyReplay extends ReplayKeyboard {
+public class DailyReplay extends ReplayKeyboard {
     @Override boolean extras(){return false;}
     @Override boolean historicalMemory(){return false;}
     // Every task was frozen before changing the UI, including the surname
@@ -41,9 +41,9 @@ public final class DailyReplay extends ReplayKeyboard {
         "生僻 wojiaozhaoyi 我叫赵燚",
         "生僻 zhehaizijiaoda 这孩子叫龘"
     };
-    private int changes,erase,slides,scrolls;
-    private TextView tile(String s){return find(keyboard,s,false,false,false);}
-    private TextView expanded(String s){return find(keyboard,s,false,false,true);}
+    int changes,erase,slides,scrolls;
+    TextView tile(String s){return find(keyboard,s,false,false,false);}
+    TextView expanded(String s){return find(keyboard,s,false,false,true);}
     private void swipe(int positions){
         TextView space=tile("语燕  ·  空格");
         int unit=Math.round(14*space.getResources().getDisplayMetrics().density);
@@ -68,7 +68,7 @@ public final class DailyReplay extends ReplayKeyboard {
         if(actual.length()>=expected.length()){tap("⌫",false,false);erase++;}
         if(actual.length()<=expected.length())spell(task[1].substring(expected.length()-end-1,expected.length()-end));
     }
-    private boolean readable(TextView v){
+    boolean readable(TextView v){
         if(!visible(v)||v.getLayout()==null)return false;
         for(int line=0;line<v.getLineCount();line++)
             if(v.getLayout().getEllipsisCount(line)>0)return false;
@@ -93,7 +93,7 @@ public final class DailyReplay extends ReplayKeyboard {
         }
         return null;
     }
-    private TextView desc(View v,String name){
+    TextView desc(View v,String name){
         if(v instanceof TextView && name.equals(String.valueOf(v.getContentDescription())))return (TextView)v;
         if(v instanceof ViewGroup){
             ViewGroup parent=(ViewGroup)v;
@@ -106,7 +106,7 @@ public final class DailyReplay extends ReplayKeyboard {
     }
     // Scroll in deterministic steps, each covering three quarters of a
     // viewport. These are not measurements of real fling speed or gestures.
-    private void click(TextView key){
+    void click(TextView key){
         measure();assertNotNull(key);
         for(ViewParent p=key.getParent();!readable(key)&&p instanceof View;p=p.getParent()){
             if(!(p instanceof ScrollView || p instanceof HorizontalScrollView))continue;
@@ -122,7 +122,7 @@ public final class DailyReplay extends ReplayKeyboard {
         assertTrue("not fully readable "+key.getText(),readable(key));
         assertTrue(key.performClick());measure();
     }
-    private static int common(String a,String b){
+    static int common(String a,String b){
         int i=0;while(i<Math.min(a.length(),b.length())&&a.charAt(i)==b.charAt(i))i++;
         return i;
     }

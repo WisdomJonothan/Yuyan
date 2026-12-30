@@ -288,13 +288,14 @@ internal static class Checks
         Check(Enumerable.Range(0,rect.Width).Any(x=>popup.Hit(new Point(x,10))==-2),"original list hit");
         const string fixedText="帮我带杯咖啡";
         int variant=engine.Choices.FindIndex(c=>c.Index==Choice.Variant && c.Text==fixedText);
-        Check(variant>0 && variant<5 && frame.CompareWith==start,"automatic whole-sentence option");
+        Check(variant>=0 && variant<5 && frame.CompareWith==start,"automatic whole-sentence option");
         var expanded=engine.Choices.ToArray();
         engine.Handle(Keys.PageDown);engine.Handle(Keys.PageUp);
         Check(expanded.SequenceEqual(engine.Choices) && !engine.OriginalOrder,"stable order after paging");
         engine.Handle(Keys.OemMinus);
         Check(engine.OriginalOrder && engine.Choices.All(c=>c.Index!=Choice.Variant) &&
-            engine.Choices.All(expanded.Contains) && engine.Choices[0].Text==start,"keep every original candidate");
+            engine.Choices.All(expanded.Contains) && engine.Choices[0].Text=="帮我带被咖啡","keep every original candidate");
+        start=engine.Choices[0].Text;
         engine.Handle(Keys.PageUp);
         Check(!engine.OriginalOrder && expanded.SequenceEqual(engine.Choices),"restore expanded list");
         Check(engine.Handle(Keys.D1+variant).Text==fixedText,"one-key whole-sentence selection");
@@ -303,6 +304,7 @@ internal static class Checks
         opts.Sentence=true;engine.SetPrivate(true);engine.SetCode(raw);
         Check(!engine.CanSwitchOrder && engine.Choices.All(c=>c.Index!=Choice.Variant),"private original candidates");
         engine.SetPrivate(false);engine.SetCode(raw);
+        if(engine.Choices[0].Text==fixedText)engine.Handle(Keys.OemMinus);
         Check(engine.Click(at).Eaten && engine.Editing && engine.EditTitle.Contains("【被】"),"edit middle");
         engine.Handle(Keys.Left); Check(engine.EditTitle.Contains("【带】"),"move a syllable");
         engine.Handle(Keys.Escape);
@@ -320,6 +322,7 @@ internal static class Checks
         engine.Click(cup);
         Check(engine.Handle(Keys.Space).Text=="帮我带杯咖啡","confirm correction");
         engine.SetCode("woyudingdehuochepiao");
+        if(engine.Choices[0].Text=="我预订的火车票")engine.Handle(Keys.OemMinus);
         engine.Click(Engine.EditPickBase+1);
         int term=engine.Choices.FindIndex(c=>c.Text=="预订");
         Check(term>=0,"edit two syllables");
@@ -379,6 +382,75 @@ internal static class Checks
         }
         finally {File.Delete(path); File.Delete(path+".tmp");}
         Console.WriteLine("Term, local correction and personal word checks passed.");
+    }
+
+    private static void MultiChecks(Rime rime)
+    {
+        const string code="tabatademimigaosulewo", target="她把她的秘密告诉了我";
+        var opts=new Options { Remember=false,Model=false };
+        var engine=new Engine(rime,opts,null);
+        void Replace(int at,string word)
+        {
+            Check(engine.Click(Engine.EditPickBase+at).Eaten && engine.Editing,"click correctable syllable");
+            int rank=engine.Choices.FindIndex(x=>x.Text==word);
+            Check(rank>=0,"find replacement "+word);
+            for(int i=0;i<rank/Engine.PageSize;i++)engine.Handle(Keys.PageDown);
+            Check(engine.Click(rank%Engine.PageSize).Text=="" && !engine.Editing,"replace without commit");
+        }
+        engine.SetCode(code);
+        string before=engine.Choices[0].Text;
+        Replace(0,"她");string one=engine.Choices[0].Text;
+        Replace(2,"她");
+        Check(engine.EditCount==2 && engine.Choices[0].Text==target,"two disjoint corrections");
+        engine.Handle(Keys.Back);
+        Check(engine.EditCount==1 && engine.Choices[0].Text==one,"undo only second");
+        engine.Handle(Keys.Back);
+        Check(engine.EditCount==0 && engine.Choices[0].Text==before && engine.Raw==code,"undo first");
+        Replace(0,target);
+        Check(engine.EditCount==1 && engine.Choices[0].Text==target,"one combined preview");
+        engine.Handle(Keys.Back);
+        Check(engine.Choices[0].Text==before,"combined undo");
+        Replace(0,target);
+        Check(engine.Handle(Keys.Space).Text==target && engine.EditCount==0,"combined commit");
+        engine.SetPrivate(true);engine.SetCode(code);engine.Handle(Keys.Up);
+        Check(!engine.Choices.Any(c=>c.Index==Choice.CombinedEdit),"private has no combined guesses");
+        engine.SetPrivate(false);
+
+        const string raw="wozhengzaidengliminghuijia",name="我正在等李明回家";
+        opts.Remember=true;
+        engine.SetCode("liming");
+        Check(engine.Handle(Keys.D2).Text=="李明","explicit name choice");
+        engine.SetCode(raw);
+        Check(engine.Choices[0].Text==name && engine.Source=="个人词","remember inside a different sentence");
+        engine.Handle(Keys.OemMinus);
+        Check(engine.OriginalOrder && engine.Choices[0].Text!=name,"decline in-sentence preference");
+        engine.Handle(Keys.OemMinus);
+        Check(engine.Handle(Keys.Space).Text==name,"accept in-sentence preference");
+        opts.Phrases[raw]="快捷优先";engine.SetCode(raw);
+        Check(engine.Handle(Keys.Space).Text=="快捷优先","shortcut overrides preferred span");
+        opts.Phrases.Clear();
+        engine.SetPrivate(true);engine.SetCode(raw);
+        Check(engine.Choices.All(c=>c.Index!=Choice.Preferred),"private does not reuse name");
+        engine.SetPrivate(false);
+        engine.SetCode("shipin");Check(engine.Handle(Keys.D2).Text=="食品","homophone choice");
+        engine.SetCode("wozaikanshipin");
+        Check(engine.Choices[0].Text=="我在看视频","protect a strong context");
+        engine.ClearMemory();
+        opts.Remember=false;opts.Learn=true;
+        engine=new Engine(rime,opts,null);
+        engine.SetCode("woyudingdehuochepiao");
+        if(engine.Choices[0].Text=="我预订的火车票")engine.Handle(Keys.OemMinus);
+        Replace(1,"预订");
+        Check(engine.LearnedCount==0,"replacement pending confirmation");
+        engine.Handle(Keys.Back);engine.Handle(Keys.Space);
+        Check(engine.LearnedCount==0,"no learning from undo");
+        engine.SetCode("woyudingdehuochepiao");
+        if(engine.Choices[0].Text=="我预订的火车票")engine.Handle(Keys.OemMinus);
+        Replace(1,"预订");engine.Handle(Keys.Space);
+        Check(engine.LearnedCount==1,"learn only the confirmed short replacement");
+        engine.SetCode(code);Replace(0,target);engine.Handle(Keys.Space);
+        Check(engine.LearnedCount==1 && engine.ClearLearned(),"no learning entire correction");
+        Console.WriteLine("Multiple corrections, undo and in-sentence preferences passed.");
     }
 
     private static void Fuzz(Engine engine)
@@ -514,12 +586,29 @@ internal static class Checks
         {
             Console.OutputEncoding = new UTF8Encoding(false);
             CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+            if(args.Contains("--require-model"))
+                Check(SentenceModel.Shared!=null && SentenceModel.Shared.HasAssociations,
+                    "missing embedded data/sentence.bin or data/association.bin");
+            if(SentenceModel.Shared!=null)
+            {
+                var scorer=new SentenceModel.Scorer(SentenceModel.Shared);
+                const string sample="明天早上我们一起出发";
+                double score=scorer.Score(sample);
+                Check(!double.IsInfinity(score) && !double.IsNaN(score),"finite sentence score");
+                for(int i=0;i<120;i++)scorer.Score("明天早上我们一起"+i);
+                scorer.Clear();
+                Check(scorer.Score(sample)==score,"sentence score survives a cache reset");
+                var assoc=SentenceModel.Shared.Association(sample);
+                Check(SentenceModel.Shared.Association("明天")==0,"ignore adjacent pairs");
+                Console.WriteLine($"Embedded sentence model passed. Reference score={score:F6} association={assoc:F2}");
+            }
             var options = new Options();
             using var rime = new Rime(Path.Combine(Path.GetTempPath(), "YuyanChecks"));
             var engine = new Engine(rime, options, null);
             Popup(engine, options);
             Unit(engine, options);
             WordChecks(rime);
+            MultiChecks(rime);
             options.Remember = false;
             Basic(engine,"typing");Basic(engine,"holdout");
             if(args.Contains("--external"))Basic(engine,"tatoeba");

@@ -16,7 +16,10 @@ SOURCE="https://downloads.tatoeba.org/exports/per_language/cmn/cmn_sentences_det
 def digest(s):
     return hashlib.sha256(s.encode("utf8")).hexdigest()
 
-def generate(freeze,extra=False,release=False,validation=False,long_sentences=False,long_check=False,recall=False,messages=False):
+def generate(freeze,extra=False,release=False,validation=False,long_sentences=False,long_check=False,
+             recall=False,messages=False,sentence=False,chat=False):
+    if sentence:recall=True
+    if chat:messages=True
     CACHE.mkdir(parents=True,exist_ok=True)
     OUT.mkdir(parents=True,exist_ok=True)
     fetch(next(x for x in FILES if x.endswith("/8105.dict.yaml")))
@@ -53,10 +56,12 @@ def generate(freeze,extra=False,release=False,validation=False,long_sentences=Fa
     if long_check:name="tatoeba-long-check"
     if recall:name="tatoeba-recall"
     if messages:name="tatoeba-messages"
+    if sentence:name="tatoeba-sentence"
+    if chat:name="tatoeba-chat"
     ids=ROOT/"tests"/(name+".ids")
     count=400 if long_sentences else 1000 if release or validation else 500 if extra else 250
     if long_check or recall:count=1500
-    if messages:count=1000
+    if messages or sentence:count=1000
     if freeze:
         if ids.exists():raise FileExistsError("The evaluation set is already frozen.")
         if extra or release or validation or long_sentences or messages:
@@ -73,6 +78,9 @@ def generate(freeze,extra=False,release=False,validation=False,long_sentences=Fa
             if recall or messages:
                 previous=["tatoeba"+suffix+".ids" for suffix in
                           ("","-extra","-release","-014","-long","-long-check")]
+            if sentence or chat:
+                previous+=["tatoeba-recall.ids","tatoeba-messages.ids"]
+            if chat:previous.append("tatoeba-sentence.ids")
             for prior in previous:
                 for row in (ROOT/"tests"/prior).read_text(encoding="ascii").splitlines():
                     k,h=row.split()
@@ -121,5 +129,8 @@ if __name__=="__main__":
     group.add_argument("--long-check",action="store_true",help="Use 1,500 further long sentences with dominant readings")
     group.add_argument("--recall",action="store_true",help="Use the 1,500 new long sentences for v0.1.5")
     group.add_argument("--messages",action="store_true",help="Use the 1,000 new short sentences for v0.1.5")
+    group.add_argument("--sentence",action="store_true",help="Use the 1,000 new long sentences for v0.1.6")
+    group.add_argument("--chat",action="store_true",help="Use the 1,000 new short sentences for v0.1.6")
     args=p.parse_args()
-    generate(args.freeze,args.extra,args.release_sample,args.validation,args.long,args.long_check,args.recall,args.messages)
+    generate(args.freeze,args.extra,args.release_sample,args.validation,args.long,args.long_check,
+             args.recall,args.messages,args.sentence,args.chat)

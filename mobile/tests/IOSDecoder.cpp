@@ -14,6 +14,63 @@ static Text load(const Text &path){
 static void check(bool ok,const Text &name){
     if(!ok)throw std::runtime_error("Failed: "+name);
 }
+static Text checkSentenceModel(){
+    // A single active cell with nonzero input, biases, recurrence and
+    // output weights gives an independent scalar reference for every gate.
+    constexpr size_t v=6144,h=64,bias=16+2*v,w=bias+4*v,b=w+12*h*h;
+    constexpr size_t xs=b+12*h,x=xs+4*v,os=x+3*v*h,o=os+4*v;
+    Text fixture(o+v*h,'\0');
+    auto put=[&](size_t pos,auto value){std::memcpy(fixture.data()+pos,&value,sizeof(value));};
+    fixture.replace(0,4,"YYN1");put(4,uint32_t(v));put(8,uint32_t(h));put(12,uint32_t(1));
+    for(size_t i=0;i<v;++i){
+        put(16+2*i,uint16_t(i<3?i:0x4e00+i-3));
+        put(xs+4*i,.125f);put(os+4*i,.25f);
+    }
+    for(size_t i=0;i<5;++i){
+        put(bias+4*i,float(i)*.25f);
+        fixture[x+3*h*i]=char(i+1);
+        fixture[x+3*h*i+h]=char(-2);
+        fixture[x+3*h*i+2*h]=char(i);
+        fixture[o+h*i]=char(-3);
+    }
+    put(w,.5f);put(w+4*h*h,-.25f);put(w+8*h*h,.75f);put(b+8*h,.5f);
+    SentenceModel model;
+    bool invalid=false;
+    try{model.load(View(fixture).substr(0,fixture.size()-1));}catch(const std::runtime_error &){invalid=true;}
+    check(invalid && !model.loaded(),"truncated sentence model");
+    model.load(fixture);
+    auto reference=[](std::initializer_list<int> targets){
+        int input=1;
+        double state=0,total=0;
+        for(int target:targets){
+            double reset=1./(1.+std::exp(-.125*(input+1)-.5*state));
+            double update=1./(1.+std::exp(.25+.25*state));
+            double candidate=std::tanh(.125*input+reset*(.5+.75*state));
+            state=update*state+(1-update)*candidate;
+            total+=target*.25-.75*state-(target?0:5);
+            input=target;
+        }
+        return total;
+    };
+    auto score=model.score("一丁");
+    check(std::abs(score-reference({3,4,2}))<1e-5,"GRU BOS and EOS");
+    check(std::abs(model.score("一龘丁")-reference({3,0,4,2}))<1e-5,"unknown token and shared prefix");
+    model.forget();
+    check(score==model.score("一丁"),"independent model sessions");
+    Text associations(8+2560*2560/2,char(0x77));
+    associations.replace(0,4,"YYS1");uint32_t n=2560;
+    std::memcpy(associations.data()+4,&n,4);
+    associations[8+(3*2560+4)/2]=char(0x3b);
+    invalid=false;
+    try{model.loadAssociation(View(associations).substr(1));}catch(const std::runtime_error &){invalid=true;}
+    check(invalid && model.association("一一丁")==0,"reject truncated association table");
+    model.loadAssociation(associations);
+    check(model.association("一丁")==0 && model.association("一一丁")==1 &&
+          model.association("一丁丂")==-1,"nonadjacent even and odd tokens");
+    check(model.association("一龘丁丁")==2 && model.association("一一埽")==0,
+          "all eligible pairs excluding unknown and out-of-range tokens");
+    return fixture;
+}
 static void checkTerms(Decoder &d,View table){
     Terminology terms;
     terms.load(table);
@@ -32,6 +89,26 @@ static void checkTerms(Decoder &d,View table){
             auto pos=std::find_if(rows.begin(),rows.end(),[&](const Candidate &w){return w.text==e.word;});
             check(pos!=rows.end() && pos->used==code.size() && pos->shortCode==shortCode,"enabled professional term");
             check(rows.front().text==(shortCode?"原词":e.word),"initials preserve original top");
+            check(terms.lexical(code,*pos,e.group) && !terms.lexical(code,*pos,7^e.group),
+                  "only matching enabled group qualifies");
+            auto wrong=*pos;
+            wrong.shortCode=!wrong.shortCode;
+            check(!terms.lexical(code,wrong,e.group),"separate initials from full spelling");
+            wrong=*pos;wrong.spelling+="a";
+            check(!terms.lexical(code,wrong,e.group),"reject a different reading");
+            wrong=*pos;--wrong.used;
+            check(!terms.lexical(code,wrong,e.group),"reject partial input");
+            wrong=*pos;wrong.text="其他";
+            check(!terms.lexical(code,wrong,e.group),"reject another word");
+            auto other=code;other[0]=nine?(code[0]=='2'?'3':'2'):(code[0]=='a'?'b':'a');
+            check(!terms.lexical(other,*pos,e.group),"reject a different code");
+            WordMemory memory;
+            check(memory.record(code,*pos,terms.lexical(code,*pos,e.group)),"select an independent term");
+            WordMemory restored;restored.restore(memory.encode());restored.rank(code,rows,true);
+            check(rows.front().text==e.word,"repeat selection promotes a term");
+            rows={{"原词","yuan'ci",code.size()}};
+            terms.apply(d,code,{},0,rows);restored.rank(code,rows,true);
+            check(rows.size()==1 && rows.front().text=="原词","disabled term is not reinserted");
         }
     }
     for(bool nine:{false,true}){
@@ -41,6 +118,7 @@ static void checkTerms(Decoder &d,View table){
         terms.apply(d,code,{},1,rows);
         check(rows.size()>=2 && rows[0].text=="原句" && rows[1].text.find("深度学习")!=Text::npos &&
               rows[1].used==code.size(),"term inside sentence");
+        check(!terms.lexical(code,rows[1],7),"do not learn a generated sentence as a term");
     }
 }
 static void checkLearning(){
@@ -68,6 +146,108 @@ static void checkLearning(){
     check(m.size()==256 && m.encode().find("huifu")==Text::npos,"bounded history");
     m.clear();check(m.encode().empty(),"forget durable words");
     m.restore("mail\tprivate\nzz\t123\n");check(m.size()==0,"reject invalid stored rows");
+}
+static void checkEmbeddedWords(){
+    for(bool nine:{false,true}){
+        auto keys=[&](Text letters){return nine?Decoder::digits(letters):letters;};
+        WordMemory memory;
+        auto input=keys("jintianlimingzhaoliming"),name=keys("liming");
+        Candidate person{"李明","li'ming",6};
+        Candidate base{"今天黎明找黎明","jin'tian'li'ming'zhao'li'ming",input.size()};
+        std::vector<Candidate> rows{base};
+        memory.restore(name+"\t李明\n");
+        check(memory.rank(input,rows,true).text.empty(),"legacy record has no verified syllables");
+        check(memory.record(name,person,true),"learn full name");
+        check(memory.rank(input,rows,false).text.empty() && rows.size()==1,"no private preference");
+        check(memory.rank(input,rows,true,"jin").text.empty() && rows.size()==1,"lock suppresses preference");
+        auto proposed=memory.rank(input,rows,true);
+        check(!proposed.first && rows.size()==2 && rows[0].text==base.text &&
+              rows[1].text=="今天李明找李明","first tap offers all matching spans");
+        check(memory.record(name,person,true),"confirm name");
+        WordMemory reopened;reopened.restore(memory.encode());
+        auto preferred=reopened.rank(input,rows,true);
+        check(preferred.first && rows.size()==2 && rows[0].text=="今天李明找李明" &&
+              rows[1].text==base.text,"confirmed name with original retained");
+        check(Revision::available(input,{},rows[0]),"preference is editable");
+        auto alternate=nine?Text("jintianlimingzhaoliming"):Decoder::digits(input);
+        rows={base};
+        check(reopened.rank(alternate,rows,true).text.empty(),"no cross-layout use");
+        check(reopened.record(keys("jintianli"),{"今田李","jin'tian'li",9},true,true),"explicit span");
+        WordMemory names;names.restore(reopened.encode());
+        std::vector<Candidate> empty;
+        check(names.rank(keys("jintianli"),empty,false).text.empty() && empty.empty(),"private names hidden");
+        check(names.rank(keys("jintianli"),empty,true).first && empty.at(0).text=="今田李",
+              "explicitly saved name stands alone");
+        empty.clear();
+        check(names.rank(name,empty,true).text.empty() && empty.empty(),"ordinary absent name not reinserted");
+        reopened.rank(input,rows,true);
+        check(rows.front().text=="今田李明找李明","longer span wins with disjoint names");
+        check(reopened.remove(0) && reopened.remove(0) && !reopened.remove(0) && reopened.encode().empty(),
+              "forget only selected records");
+        auto other=keys("woquxian");
+        rows={{"我去先","wo'qu'xian",other.size()}};
+        memory.record(keys("xian"),{"西安","xi'an",4},true,true);
+        auto split=memory.rank(other,rows,true);
+        check(!split.first && rows.size()==2 && rows[1].text=="我去西安" &&
+              rows[1].spelling=="wo'qu'xi'an","different split is an alternative only");
+        rows={{"尽甜","jin'tian",7}};
+        check(memory.record(keys("inti"),{"隐藏","in'ti",4},true,true),"interior substring fixture");
+        check(memory.rank(keys("jintian"),rows,true).text.empty(),"no partial syllable substitution");
+    }
+    WordMemory memory;
+    check(memory.record("64426",{"米号","mi'hao",5},true,true),"explicit nine-key reading");
+    std::vector<Candidate> rows{{"我你好","wo'ni'hao",7}};
+    auto suggestion=memory.rank("9664426",rows,true);
+    check(!suggestion.first && rows[0].text=="我你好" && rows[1].text=="我米号" &&
+          rows[1].spelling=="wo'mi'hao","different nine-key reading never auto-promoted");
+}
+static void checkLinkedEdits(Decoder &d){
+    for(bool nine:{false,true}){
+        Text code="jintianlimingzhaoliming";
+        if(nine)code=Decoder::digits(code);
+        Candidate original{"今天黎明找黎明","jin'tian'li'ming'zhao'li'ming",code.size()};
+        Candidate left=original,right=original,both=original;
+        left.text="今天李明找黎明";right.text="今天黎明找黎名";both.text="今天李明找李明";
+        Revision edit;
+        check(edit.begin(code,{},original),"start linked edit");
+        edit.select(2);
+        auto choices=edit.linked(d,{left,right});
+        auto match=[&](View word){
+            return std::find_if(choices.begin(),choices.end(),[&](const auto &r){return r.text==word;});
+        };
+        check(match("今天李明找黎名")!=choices.end(),"compose two separated changes");
+        check(match(both.text)!=choices.end() && edit.replaceLinked(*match(both.text)),"replace repetitions");
+        check(edit.word(3).text=="李明" && edit.word(3).spelling=="li'ming" &&
+              edit.word(3).used==6 && !edit.word(2).used,"remember selected range only");
+        check(!edit.canLink(),"keep previous edits");
+        edit.undo();check(edit.preview().text==original.text && edit.canLink(),"undo entire batch");
+        check(edit.replace({"李","li",2},false),"fix the first surname");
+        auto repeats=edit.followUps({right});
+        check(repeats.size()==1 && repeats.front().text==both.text && edit.replaceLinked(repeats.front(),true),
+              "one tap for the same surname elsewhere");
+        edit.undo();check(edit.preview().text==left.text,"undo repeats keeps the initial correction");
+        edit.undo();
+        edit.select(5);check(edit.replace({"里","li",2},false),"explicit prior edit");
+        edit.select(2);
+        check(!edit.replaceLinked(both),"linked change must not override a previous choice");
+        auto follow=edit.followUps({left});
+        check(follow.size()==1 && follow.front().text=="今天里明找里明","additional changes preserve prior edit");
+        choices=edit.linked(d,{left,right});
+        for(const auto &r:choices)check(r.text.substr(15,3)=="里","protect manually chosen character");
+        edit.select(1);check(edit.replace({"添","tian",4},false),"second independent change");
+        follow=edit.followUps({left});
+        check(follow.size()==1 && follow.front().text=="今添李明找里明","combine with secondary differences");
+        check(edit.begin(code,"jin'tian'li",original),"locked edit");
+        edit.select(5);check(!edit.replaceLinked(both),"do not change pinned syllable during linked edit");
+        if(nine){
+            check(edit.begin(Decoder::digits("milaimilai"),{},{"米来米来","mi'lai'mi'lai",10}),"same digit positions");
+            check(edit.replace({"你","ni",2},false),"different reading of the same keys");
+            auto repeat=edit.followUps({});
+            check(repeat.size()==1 && edit.replaceLinked(repeat.front(),true) &&
+                  edit.preview().text=="你来你来" && edit.preview().spelling=="ni'lai'ni'lai",
+                  "keep pronunciation in sync across repeats");
+        }
+    }
 }
 static void checkSentencePages(){
     for(bool compact:{false,true})for(size_t n:{1,3,5,9,20,21,32,48}){
@@ -198,6 +378,31 @@ static void checkSegmentationMass(){
     const auto rows=test.lookup("anbai");
     check(rows.at(0).text=="安白" && std::abs(rows.at(0).score-(-1.6+std::log(2.)))<1e-8,
           "two distinct segmentations, no duplicate source bonus");
+}
+static void checkModelSelection(const Text &fixture){
+    // Three otherwise tied paths. The model knows the last two.
+    // Its preferred path must not displace a chosen reading or a user pick.
+    const Text language="YYB1"+Text(4+65537*4,'\0');
+    Text spelling="zhuang'zhuang'zhuang'zhuang";
+    Text code=Decoder::digits(spelling);
+    TinyLexicon lex;
+    Text unknown=lex.word("龘龘龘龘",spelling),known=lex.word("一丁一丁",spelling);
+    lex.key(code,unknown+known+lex.word("一一一丁",spelling));
+    auto data=lex.bytes();
+    Decoder d(data,{},{},{},{},{});
+    d.loadLanguage(language);
+    auto plain=d.lookup(code);
+    check(plain.size()==3 && plain.front().text=="龘龘龘龘","fallback without a model");
+    d.loadSentence(fixture);
+    auto ranked=d.lookup(code);
+    check(ranked.size()==3 && ranked.front().text!=plain.front().text && ranked[1].text==plain.front().text,
+          "former first choice kept second even when multiple candidates outrank it");
+    check(d.lookup(code,"zhuang").front().text==plain.front().text,"do not rerank a locked reading");
+    d.remember(code,plain.front().text);
+    check(d.lookup(code).front().text==plain.front().text,"manual choice outranks model");
+    check(d.lookup(code,{},{},-1,false).front().text==ranked.front().text,"private search ignores selection");
+    d.forget();
+    check(d.lookup(code).front().text==ranked.front().text,"model after forgetting");
 }
 static void checkRecovery(){
     // Deliberately omit the prefix 我想. The local dictionary entries
@@ -378,7 +583,9 @@ static void auditTerms(Decoder &d,const Text &data){
                 if(newRank<=5)++after;
                 // Independent single-word replay, not one shared history.
                 WordMemory firstRun,restarted;
-                if(firstRun.record(code,rows[newRank-1],true))++eligible;
+                const auto &choice=rows[newRank-1];
+                if((d.lexical(code,choice) || terms.lexical(code,choice,group)) &&
+                   firstRun.record(code,choice,true))++eligible;
                 restarted.restore(firstRun.encode());
                 restarted.rank(code,rows,true);
                 if(rank()==1)++repeat;
@@ -391,7 +598,7 @@ static void auditTerms(Decoder &d,const Text &data){
     }
 }
 int main(int argc,char **argv) {
-    checkSegmentationMass();checkRecovery();
+    checkSegmentationMass();checkRecovery();checkModelSelection(checkSentenceModel());
     Text dir=argc>=2?Text(argv[1])+"/":"mobile/ios/Resources/";
     auto dictionary=load(dir+"pinyin.yym"), joins=load(dir+"joins.bin"),
         sounds=load(dir+"syllables.txt"), follow=load(dir+"follow.tsv"),
@@ -400,6 +607,10 @@ int main(int argc,char **argv) {
     const auto language=load(dir+"pairs.bin"),triples=load(dir+"triples.bin");
     d.loadLanguage(language);
     d.loadTriples(triples);
+    const auto sentence=load(dir+"sentence.bin");
+    d.loadSentence(sentence);
+    const auto association=load(dir+"association.bin");
+    d.loadAssociation(association);
     bool invalid=false;
     try{d.loadLanguage(View(language).substr(0,language.size()-1));}
     catch(const std::runtime_error &){invalid=true;}
@@ -409,8 +620,10 @@ int main(int argc,char **argv) {
     catch(const std::runtime_error &){invalid=true;}
     check(invalid,"reject a table of the wrong kind");
     checkTerms(d,load(dir+"terms.tsv"));checkLearning();checkRevisions(d);
-    checkSentencePages();checkLocalSuggestions(d);
+    checkSentencePages();checkLocalSuggestions(d);checkEmbeddedWords();checkLinkedEdits(d);
     check(d.lookup("nihao").at(0).text=="你好","full");
+    check(d.lexical("nihao",d.lookup("nihao").front()) && !d.lexical("nihao",{"语燕","ni'hao",5}),
+          "only learn dictionary words implicitly");
     check(d.lookup("64426").at(0).text=="你好","nine");
     check(d.lookup("64426","ni").at(0).text=="你好","syllable");
     check(d.lookup("92626","","",8).at(0).text=="早安","morning");
@@ -426,8 +639,11 @@ int main(int argc,char **argv) {
     auto original=d.lookup("huifu").at(0).text;
     auto other=d.lookup("huifu").at(1).text;
     d.remember("huifu",other);
+    check(d.manuallyChosen("huifu",other) && !d.manuallyChosen("huifu",original),"manual override");
     check(d.lookup("huifu").at(0).text==other,"memory");
     check(d.lookup("huifu","","",-1,false).at(0).text==original,"private");
+    d.forgetChoice("huifu");check(!d.manuallyChosen("huifu",other),"forget specific selection");
+    d.remember("huifu",other);
     d.forget();check(d.lookup("huifu").at(0).text==original,"clear");
     for(Text code:{"nihao","64426","woxiangqubeijing","92626","shurufa","xiawuliangdiankaihui"}){
         d.clearPath();

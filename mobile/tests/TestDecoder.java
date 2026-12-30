@@ -244,6 +244,22 @@ public class TestDecoder {
         if(!Boolean.getBoolean("baseline")&&!Boolean.getBoolean("noLanguage")){
             d.loadLanguage(map("data/pairs.bin"));
             d.loadTriples(map("data/triples.bin"));
+            d.loadSentence(map("data/sentence.bin"));
+            d.loadAssociations(map("data/association.bin"));
+            try{
+                d.loadAssociations(ByteBuffer.allocate(12));
+                throw new AssertionError("truncated associations accepted");
+            }catch(IOException expected){ /* existing weights remain usable */ }
+            try{
+                d.loadSentence(ByteBuffer.allocate(16));
+                throw new AssertionError("truncated sentence model accepted");
+            }catch(IOException expected){ /* the existing model must remain usable */ }
+            ByteBuffer corrupt=ByteBuffer.allocate(1708816).order(ByteOrder.LITTLE_ENDIAN);
+            corrupt.putInt(0x314e5959).putInt(6144).putInt(64).putInt(1).rewind();
+            try{
+                d.loadSentence(corrupt);
+                throw new AssertionError("corrupt alphabet accepted");
+            }catch(IOException expected){ /* malformed packaged asset */ }
         }
         for(int mode=0;mode<2;mode++){
             int n=0,p1=0,p5=0;

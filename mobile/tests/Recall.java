@@ -13,6 +13,13 @@ public final class Recall {
         d.loadContext(new FileInputStream("data/qwen-context.tsv"));
         d.loadLanguage(CompareModel.map(tables+"pairs.bin"));
         d.loadTriples(CompareModel.map(tables+"triples.bin"));
+        // The same test harness can also be compiled against v0.1.5.
+        String path=System.getProperty("model",tables+"sentence.bin");
+        if(!Boolean.getBoolean("noSentence")&&Files.isRegularFile(Paths.get(path))){
+            Decoder.class.getMethod("loadSentence",java.nio.ByteBuffer.class).invoke(d,CompareModel.map(path));
+            if(!Boolean.getBoolean("noAssociation"))
+                Decoder.class.getMethod("loadAssociations",java.nio.ByteBuffer.class).invoke(d,CompareModel.map(tables+"association.bin"));
+        }
         for(String file:files)for(String layout:System.getProperty("layouts","9,26").split(",")){
             int count=0,one=0,five=0,twenty=0,any=0,edits=0,letters=0,keystrokes=0;
             List<Long> times=new ArrayList<>();

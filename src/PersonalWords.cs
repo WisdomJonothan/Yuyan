@@ -14,6 +14,7 @@ internal sealed class PersonalWords
     internal const int Limit=256;
     private readonly string file;
     private readonly List<(string Key,string Word)> words=new();
+    private readonly Dictionary<string,string> index=new(StringComparer.Ordinal);
     private bool dirty,enabled;
     internal bool Error { get; private set; }
     internal int Count => words.Count;
@@ -25,19 +26,15 @@ internal sealed class PersonalWords
         key.Skip(2).All(c=>c>='a' && c<='z' || c=='\'' || c==';') &&
         word.Length>=1 && word.Length<=4 && word.All(Prediction.Han);
 
-    internal string Find(string key)
-    {
-        if (!enabled)return null;
-        for (int i=words.Count-1;i>=0;i--) if (words[i].Key==key)return words[i].Word;
-        return null;
-    }
+    internal string Find(string key)=>enabled && index.TryGetValue(key,out var word) ? word : null;
 
     internal void Remember(string key,string word)
     {
         if (!enabled || Error || !Valid(key,word) || Find(key)==word)return;
         words.RemoveAll(w=>w.Key==key);
-        if (words.Count>=Limit) words.RemoveAt(0);
+        if (words.Count>=Limit) { index.Remove(words[0].Key);words.RemoveAt(0); }
         words.Add((key,word));
+        index[key]=word;
         dirty=true;
     }
 
@@ -55,6 +52,7 @@ internal sealed class PersonalWords
         if (enabled==value)return;
         if (!value) Flush();
         words.Clear();
+        index.Clear();
         dirty=false;
         enabled=value;
         if (!enabled || file==null)return;
@@ -65,7 +63,11 @@ internal sealed class PersonalWords
             foreach (var line in Encoding.UTF8.GetString(bytes).Split('\n'))
             {
                 var parts=line.Split('\t');
-                if (parts.Length==2 && Valid(parts[0],parts[1]))words.Add((parts[0],parts[1]));
+                if (parts.Length==2 && Valid(parts[0],parts[1]) && !index.ContainsKey(parts[0]))
+                {
+                    words.Add((parts[0],parts[1]));
+                    index.Add(parts[0],parts[1]);
+                }
                 if (words.Count>=Limit)break;
             }
         });
@@ -90,6 +92,7 @@ internal sealed class PersonalWords
     {
         dirty=false;
         words.Clear();
+        index.Clear();
         return file==null || Try(()=>{
             if (File.Exists(file+".tmp"))File.Delete(file+".tmp");
             if (File.Exists(file))File.Delete(file);

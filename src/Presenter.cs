@@ -38,7 +38,10 @@ internal sealed class Frame
         {
             Title=engine.EditTitle;
             Tag=engine.Choices.Count==0 ? "无替换" : engine.Private ? "隐私 · 改字" : "← 改字 →";
+            if(engine.Choices.Any(c=>c.Index==Choice.CombinedEdit))
+                CompareWith=engine.Display(engine.EditingHead);
         }
+        else if (engine.EditCount>0 && Page==0 && !engine.Private)Tag=$"已改 {engine.EditCount} 次 · 退格撤回";
         else if (engine.CanCorrect && Tag=="")Tag="↑ 改字";
         if(engine.CanSwitchOrder)
         {
@@ -46,7 +49,7 @@ internal sealed class Frame
             Tag=(Tag=="" ? "" : Tag+"    ")+OrderHint;
         }
         if(engine.Composing && !engine.Editing && engine.Choices.Count>0 && !engine.OriginalOrder &&
-           engine.Choices.Any(c=>c.Index==Choice.Variant))
+           engine.Choices.Any(c=>c.Index==Choice.Variant || c.Index==Choice.Preferred))
             CompareWith=engine.Display(engine.Choices[0].Text);
         if (Syllables!=null)Title=string.Join(" ",Syllables);
         Hint=toast=="" ? engine.Display(engine.Hint) : "";

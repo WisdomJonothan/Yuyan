@@ -1,4 +1,5 @@
 #pragma once
+#include "SentenceModel.hpp"
 
 // YYM3 is shared with Android. The app owns all memory-mapped blocks for
 // the lifetime of the decoder. No UIKit, Objective-C runtime or network.
@@ -25,15 +26,32 @@ struct Candidate {
 
 class Decoder {
     View data, pairs, language, triples;
+    SentenceModel sentenceModel;
     static constexpr size_t tableStart=8+65537*4,contextMin=11,longNineMin=24;
     static constexpr double pairScale=.7;
     size_t size, pool;
+    std::array<size_t,128> firstKey{},pastKey{};
     std::vector<Text> sounds;
     std::unordered_map<View,View> predictions, follow, symbols;
     std::unordered_map<Text,Text> recent;
     std::unordered_map<Text,std::vector<Candidate>> cache;
     using Column=std::vector<Candidate>;
     std::vector<Column> chart;
+    // The packed key is checked on every hit. Hash collisions only trigger
+    // another lookup in the mapped dictionary. Each decoder has its own cache.
+    template<class Value> struct Scores {
+        struct Slot {uint64_t key;Value value;};
+        mutable std::vector<Slot> slots;
+        template<class F> Value get(uint64_t key,F lookup) const {
+            if(slots.empty())slots.resize(8192);
+            Slot &s=slots[(key*0x9e3779b97f4a7c15ULL)>>51];
+            if(s.key!=key || !key)s={key,lookup()};
+            return s.value;
+        }
+        void clear(){std::fill(slots.begin(),slots.end(),Slot{});slots.clear();}
+    };
+    Scores<double> pairScores,tripleScores;
+    Scores<uint32_t> joinCounts;
     Text pathCode,pathFilter,pathContext;
     static double combine(double a,double b) {
         return std::max(a,b)+std::log1p(std::exp(-std::abs(a-b)));
@@ -85,13 +103,22 @@ class Decoder {
     }
     size_t offset(size_t i) const { return read(data,16+4*i,4); }
     View keyAt(size_t off) const { return data.substr(off+1,read(data,off,1)); }
-    size_t lower(View key) const {
-        size_t a=0,b=size;
+    size_t lower(View key,size_t a,size_t b) const {
         while(a<b) {
             size_t mid=(a+b)/2;
             if (keyAt(offset(mid))<key) a=mid+1; else b=mid;
         }
         return a;
+    }
+    size_t lower(View key) {
+        if(key.empty() || uint8_t(key.front())>=128)return lower(key,0,size);
+        auto first=uint8_t(key.front());
+        if(!pastKey[first]){
+            firstKey[first]=lower(key.substr(0,1),0,size);
+            char next=char(first+1);
+            pastKey[first]=lower(View(&next,1),firstKey[first],size)+1;
+        }
+        return lower(key,firstKey[first],pastKey[first]-1);
     }
     Candidate unpack(uint32_t ref, size_t used) const {
         size_t at=pool+(ref&0x7fffffff);
@@ -102,13 +129,17 @@ class Decoder {
         return {Text(data.substr(at+4,n)), Text(data.substr(at+4+n,p)), used, score, initial};
     }
     const std::vector<Candidate> &exact(View key) {
-        auto pair=cache.try_emplace(Text(key));
-        auto &list=pair.first->second;
-        if(!pair.second) return list;
+        Text owned(key);
+        auto hit=cache.find(owned);
+        if(hit!=cache.end())return hit->second;
         auto i=lower(key);
-        if(i==size) return list;
-        auto off=offset(i);
-        if(keyAt(off)!=key) return list;
+        auto off=i<size?offset(i):0;
+        bool match=i<size && keyAt(off)==key;
+        // Failed long substrings should not evict the common short inputs.
+        static const Column empty;
+        if(!match && key.size()>5)return empty;
+        auto &list=cache.try_emplace(std::move(owned)).first->second;
+        if(!match)return list;
         auto pos=off+1+key.size();
         size_t n=read(data,pos,1);
         list.reserve(n);
@@ -144,6 +175,9 @@ class Decoder {
     }
     double pair(uint16_t x,uint16_t y) const {
         if(language.empty())return 0;
+        return pairScores.get((uint64_t(x)<<16)|y,[&]{return findPair(x,y);});
+    }
+    double findPair(uint16_t x,uint16_t y) const {
         size_t lo=read(language,8+4*x,4),hi=read(language,12+4*x,4);
         while(lo<hi){
             size_t mid=(lo+hi)/2,off=tableStart+mid*4;
@@ -166,6 +200,9 @@ class Decoder {
     }
     double triple(uint16_t x,uint16_t y,uint16_t z) const {
         if(triples.empty())return 0;
+        return tripleScores.get((uint64_t(x)<<32)|(uint64_t(y)<<16)|z,[&]{return findTriple(x,y,z);});
+    }
+    double findTriple(uint16_t x,uint16_t y,uint16_t z) const {
         size_t lo=read(triples,8+4*x,4),hi=read(triples,12+4*x,4);
         uint32_t key=(uint32_t(y)<<16)|z;
         while(lo<hi){
@@ -185,6 +222,9 @@ class Decoder {
         return s;
     }
     uint32_t frequency(uint64_t packed) const {
+        return joinCounts.get(packed,[&]{return findFrequency(packed);});
+    }
+    uint32_t findFrequency(uint64_t packed) const {
         size_t count=pairs.size()/12,lo=0,hi=count;
         while(lo<hi) {
             size_t mid=(lo+hi)/2;
@@ -224,6 +264,26 @@ class Decoder {
             if(i>=1)w.score+=.06*std::log1p(frequency(last)/1000.);
             if(i>=2)w.score+=.10*std::log1p(frequency((uint64_t(a)<<32)|last)/1000.);
         }
+    }
+    // Rerank only complete readings, retaining each original dictionary
+    // score for manual edits and keeping the former first choice in reach.
+    void chooseSentence(Column &out,bool nine){
+        if(out.size()<2 || out[0].shortCode || out[0].text.size()<12)return;
+        std::array<double,8> scores{};
+        size_t original=0;
+        for(size_t i=0;i<std::min<size_t>(nine?8:6,out.size());++i){
+            if(out[i].shortCode)break;
+            Candidate w=std::move(out[i]);
+            double joint=w.score+.35*(sentenceModel.score(w.text)+w.text.size()/3)
+                         +.6*sentenceModel.association(w.text);
+            size_t j=i;
+            while(j && scores[j-1]<joint){
+                out[j]=std::move(out[j-1]);scores[j]=scores[j-1];--j;
+            }
+            if(i && j<=original)++original;
+            out[j]=std::move(w);scores[j]=joint;
+        }
+        if(original>1)std::rotate(out.begin()+1,out.begin()+original,out.begin()+original+1);
     }
     // Revisit one or two syllables of the leading sentence using both
     // neighbours. A replacement changes only its own and the next two
@@ -361,8 +421,10 @@ public:
         parse(links,follow);parse(scores,predictions);parse(extras,symbols);
     }
     // These read-only views share the lifetime of their mapped assets.
-    void loadLanguage(View bytes){language=table(bytes,"YYB1",4);clearPath();}
-    void loadTriples(View bytes){triples=table(bytes,"YYT1",5);clearPath();}
+    void loadLanguage(View bytes){language=table(bytes,"YYB1",4);pairScores.clear();clearPath();}
+    void loadTriples(View bytes){triples=table(bytes,"YYT1",5);tripleScores.clear();clearPath();}
+    void loadSentence(View bytes){sentenceModel.load(bytes);clearPath();}
+    void loadAssociation(View bytes){sentenceModel.loadAssociation(bytes);clearPath();}
     static Text digits(View code) {
         Text r;
         for(auto c:code) if(c>='a' && c<='z') r+="22233344455566677778889999"[c-'a'];
@@ -390,14 +452,29 @@ public:
         for(const auto &w:exact(key))if(!w.shortCode)result.push_back(w);
         return result;
     }
+    // Do not infer a personal word from a short generated sentence.
+    bool lexical(View code,const Candidate &word){
+        if(code.size()<2 || code.size()>24 || word.used!=code.size())return false;
+        for(const auto &w:exact(code))
+            if(w.shortCode==word.shortCode && w.text==word.text && w.spelling==word.spelling)return true;
+        return false;
+    }
     void remember(View code,View value) {
         if(code.size()<2 || code.size()>24 || value.size()>24) return;
         if(recent.size()>=128)recent.clear();
         recent[Text(code)]=value;
     }
-    void clearPath() { chart.clear(); pathCode.clear(); pathFilter.clear(); pathContext.clear(); }
+    bool manuallyChosen(View code,View value) const {
+        auto p=recent.find(Text(code));
+        return p!=recent.end() && value==p->second;
+    }
+    void forgetChoice(View code){recent.erase(Text(code));}
+    void clearPath() { sentenceModel.reset();chart.clear();pathCode.clear();pathFilter.clear();pathContext.clear(); }
     void forget() { recent.clear();releaseCache(); }
-    void releaseCache() { cache.clear();clearPath(); }
+    void releaseCache() {
+        cache.clear();pairScores.clear();tripleScores.clear();joinCounts.clear();
+        sentenceModel.forget();clearPath();
+    }
     std::vector<Text> tones(View code) {
         std::vector<std::pair<double,Text>> ranked;
         if(code.empty())return {};
@@ -443,6 +520,7 @@ public:
         if(cache.size()>512)cache.clear();
         const bool nine=code.front()>='2' && code.front()<='9';
         const bool sentence=!language.empty() && len>=contextMin;
+        auto keep=personal?recent.find(Text(code)):recent.end();
         const size_t width=sentence?(nine?12:10):(nine?8:6);
         const bool longNine=sentence && nine && len>=longNineMin;
         Locks locks(filter);
@@ -500,10 +578,10 @@ public:
                             score+=fluency(left.text,word.text)+phraseFit(left.text,word.text);
                         if(start && left.shortCode)score-=4;
                         // The last column becomes an interior column on the
-                        // next keypress. Prune both equally, but retain all
-                        // terminal paths for this input's final ranking.
+                        // next keypress. Keep a wider shortlist for terminal
+                        // scores and let an explicit selection survive.
                         bool prune=sentence && column.size()==width && score<column.back().score-2;
-                        if(prune && end<len)continue;
+                        if(prune && (end<len || (keep==recent.end() && score<column.back().score-10)))continue;
                         Candidate path{left.text+word.text,start?left.spelling+"'"+word.spelling:word.spelling,
                                        end,score,left.shortCode||word.shortCode};
                         if(end!=len){retain(column,std::move(path),width);continue;}
@@ -522,7 +600,6 @@ public:
                 }
             }
         }
-        if(!personal)clearPath();
         // Merge terminal segmentations independently from the chart so
         // endpoint-only bonuses do not affect the next keystroke.
         std::unordered_map<Text,double> totals;
@@ -559,8 +636,7 @@ public:
                 }
             }
         }
-        auto keep=recent.find(Text(code));
-        if(personal && keep!=recent.end())
+        if(keep!=recent.end())
             for(auto &w:full)if(w.text==keep->second)w.score+=100;
         std::stable_sort(full.begin(),full.end(),better);
         std::stable_sort(partial.begin(),partial.end(),[](auto &a,auto &b){
@@ -568,13 +644,19 @@ public:
         });
         std::unordered_set<Text> unique;
         std::vector<Candidate> result;
-        for(auto &w:full)if(result.size()<32 && unique.insert(w.text).second)result.push_back(w);
+        for(auto &w:full){
+            if(unique.insert(w.text).second)result.push_back(std::move(w));
+            if(result.size()==32)break;
+        }
         if(longNine && filter.empty() && (!personal || keep==recent.end())){
             auto end=result.begin();
             while(end!=result.end() && !end->shortCode)rescore(*end++);
             std::stable_sort(result.begin(),end,better);
         }
-        if(sentence && filter.empty())recover(code,result,unique);
+        if(sentence && filter.empty()){
+            if(sentenceModel.loaded() && keep==recent.end())chooseSentence(result,nine);
+            recover(code,result,unique);
+        }
         auto ext=symbols.find(code);
         if(ext!=symbols.end() && filter.empty()) {
             size_t i=std::min(size_t(2),result.size());
@@ -585,6 +667,7 @@ public:
             }
         }
         for(auto &w:partial)if(result.size()<48 && unique.insert(w.text).second)result.push_back(w);
+        if(!personal){clearPath();sentenceModel.forget();}
         return result;
     }
 };

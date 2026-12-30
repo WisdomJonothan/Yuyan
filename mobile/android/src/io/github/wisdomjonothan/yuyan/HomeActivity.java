@@ -118,6 +118,37 @@ public final class HomeActivity extends Activity {
         try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}
         catch(android.content.pm.PackageManager.NameNotFoundException e){return "";}
     }
+    private void manageLearning(){
+        if(prefs.getBoolean("private",false)){
+            notifyUser("隐私模式下不读取选词记忆");return;
+        }
+        SharedPreferences store=getSharedPreferences("learned",MODE_PRIVATE);
+        PersonalWords words=new PersonalWords();
+        words.load(store.getString("words",""),store.getString("readings",""));
+        List<String> codes=words.codes();
+        if(codes.isEmpty()){notifyUser("还没有记住的词");return;}
+        String[] labels=new String[codes.size()];
+        for(int i=0;i<codes.size();i++){
+            String key=codes.get(i);
+            labels[i]=words.value(key)+"   ·   "+key;
+        }
+        new AlertDialog.Builder(this).setTitle("选择要忘记的词")
+            .setItems(labels,(dialog,index)->{
+                String key=codes.get(index),value=words.value(key);
+                new AlertDialog.Builder(this).setTitle("忘记“"+value+"”？")
+                    .setMessage("只删除这个键码下的选词和句中偏好。")
+                    .setNegativeButton("取消",null).setPositiveButton("忘记",(d,w)->{
+                        if(prefs.getBoolean("private",false))return;
+                        words.load(store.getString("words",""),store.getString("readings",""));
+                        if(!value.equals(words.value(key)))return;
+                        words.remove(key);
+                        store.edit().putString("words",words.save()).putString("readings",words.readings()).apply();
+                        prefs.edit().putInt("resetVersion",prefs.getInt("resetVersion",0)+1).apply();
+                        notifyUser("已忘记");
+                    }).show();
+            }).setNegativeButton("取消",null).show();
+    }
+
     private void clearLearning(){
         new AlertDialog.Builder(this).setTitle("清除选词记忆？")
             .setMessage("清除本机长期学习和本次运行的选词记忆。置顶词和快捷短语会保留。")
@@ -151,7 +182,7 @@ public final class HomeActivity extends Activity {
         button(setup,"1   打开系统键盘设置",true,()->startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)));
         button(setup,"2   选择语燕拼音",false,this::inputPicker);
         LinearLayout test=card("试打一下");
-        text(test,"打 nihao 或九键 64426 选「你好」。滑动空格修改拼音。长句里有错字时，点「纠音」或「改字」，点错字，可换同音字、相邻词或调整分词。检查后点「上屏」，也可点「完成」暂存。展开长句可跳到后面的候选，点「改」直接修改那一句。",14,QUIET,false,7);
+        text(test,"打 nihao 或九键 64426 选「你好」。滑动空格修改拼音。长句里有错字时，点「纠音」或「改字」，点错字，可换同音字、相邻词或调整分词。检查后点「上屏」，也可点「完成」暂存。展开长句后，点最上方的错字直接改首选。还可预览同一处错误在其他位置的替换，点「撤回上步」撤销整次操作。",14,QUIET,false,7);
         EditText field=new EditText(this);field.setHint("在这里试打");field.setTextColor(INK);
         field.setHintTextColor(QUIET);field.setTextSize(18);field.setSaveEnabled(false);
         field.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
@@ -204,8 +235,10 @@ public final class HomeActivity extends Activity {
         text(terms,"试试输入 sdxx 或九键 7399，再点「深度学习」。也可以在整句中打全拼。",14,QUIET,false,8);
         LinearLayout learn=card("个人学习");
         toggle(learn,"在本机长期记住选词","learnWords",false);
-        text(learn,"默认关闭。开启后，只记录手动点选并成功上屏的 2–6 字中文短词和对应键码，每条最多 24 键。同一种键盘再次输入相同编码时，最近选过的词如果还在候选中，就会排到首位。",14,QUIET,false,8);
+        text(learn,"默认关闭。开启后，记住手动点选并上屏的 2–6 字词典短词和对应键码，最多 24 键。改字时可点「记词」，选首尾两字，明确保存姓名等短词。",14,QUIET,false,8);
         text(learn,"最多 256 条，明文保存在本机。隐私模式、密码框及要求停用个性化的应用不读写这些记录。关闭开关会暂停使用，已有记录可单独清除。",14,QUIET,false,8);
+        text(learn,"同一键盘全拼时也会提供包含短词的句子。拼音完全相同且独立选过两次，或明确记过的词，才会提升整句到首位。点「还原」可暂时收起。",14,QUIET,false,8);
+        button(learn,"管理已记住的词",false,this::manageLearning);
         button(learn,"清除选词记忆",false,this::clearLearning);
         LinearLayout custom=card("快捷短语");
         text(custom,"26 键输入 orq、osj、oxq 可选日期、时间、星期。每行用空格隔开缩写和短语。例如保存 wdr 我到了，九键打 937 也可点选。",14,QUIET,false,6);

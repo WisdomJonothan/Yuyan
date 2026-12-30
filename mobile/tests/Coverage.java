@@ -43,6 +43,10 @@ public final class Coverage {
         d.loadContext(new FileInputStream("data/qwen-context.tsv"));
         d.loadLanguage(CompareModel.map(tables+"pairs.bin"));
         d.loadTriples(CompareModel.map(tables+"triples.bin"));
+        if(Files.isRegularFile(Paths.get(tables+"sentence.bin"))){
+            Decoder.class.getMethod("loadSentence",java.nio.ByteBuffer.class).invoke(d,CompareModel.map(tables+"sentence.bin"));
+            Decoder.class.getMethod("loadAssociations",java.nio.ByteBuffer.class).invoke(d,CompareModel.map(tables+"association.bin"));
+        }
         int cap=Integer.getInteger("limit",6);
         for(String file:args){
             int hit=0,tail=0,search=0,limited=0,missing=0;

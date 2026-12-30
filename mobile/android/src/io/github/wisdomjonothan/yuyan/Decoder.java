@@ -9,10 +9,19 @@ import java.util.*;
 public final class Decoder {
     public static final String T9 = "22233344455566677778889999";
     private final ByteBuffer data, joins;
+    private final int[] firstKey=new int[128],pastKey=new int[128];
     private final int size, pool, pairCount;
     private final Map<String, List<Word>> cache = new LinkedHashMap<String, List<Word>>(128, 0.75f, true) {
-        protected boolean removeEldestEntry(Map.Entry<String,List<Word>> eldest) { return size() > 384; }
+        protected boolean removeEldestEntry(Map.Entry<String,List<Word>> eldest) { return size() > 512; }
     };
+    // Numeric scores for shipped dictionary entries. Nearby candidates
+    // often ask for the same one- and two-character context hundreds of
+    // times. A collision merely falls back to the original binary search.
+    private static final int SLOTS=8192;
+    private final long[] pairKeys=new long[SLOTS],tripleKeys=new long[SLOTS],joinKeys=new long[SLOTS];
+    private final double[] pairValues=new double[SLOTS],tripleValues=new double[SLOTS];
+    private final int[] joinValues=new int[SLOTS];
+    private static int slot(long key){return (int)((key*0x9e3779b97f4a7c15L)>>>51);}
     private final Map<String, List<Word>> initials = new HashMap<>();
     private final Map<String, List<String>> syllables = new HashMap<>();
     private final Map<String, String> recent = new LinkedHashMap<>();
@@ -84,6 +93,16 @@ public final class Decoder {
     private static final int TABLE_START=8+65537*4;
     private static final int CONTEXT_MIN=11, LONG_DIGITS=24;
     private ByteBuffer language, triples;
+    private SentenceModel model;
+    public void loadSentence(ByteBuffer bytes) throws IOException {
+        model=new SentenceModel(bytes);
+        clearPath();
+    }
+    public void loadAssociations(ByteBuffer bytes) throws IOException {
+        if(model==null)throw new IOException("Missing sentence model");
+        model.loadAssociations(bytes);
+        clearPath();
+    }
     private static ByteBuffer table(ByteBuffer bytes,int stride,int magic)throws IOException{
         ByteBuffer b=bytes.asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN);
         int payload=b.limit()-TABLE_START;
@@ -99,15 +118,22 @@ public final class Decoder {
         return b;
     }
     public void loadLanguage(ByteBuffer bytes) throws IOException {
-        language=table(bytes,4,0x31425959);clearPath();
+        language=table(bytes,4,0x31425959);Arrays.fill(pairKeys,0);clearPath();
     }
     public void loadTriples(ByteBuffer bytes) throws IOException {
-        triples=table(bytes,5,0x31545959);clearPath();
+        triples=table(bytes,5,0x31545959);Arrays.fill(tripleKeys,0);clearPath();
     }
     // Conditional and marginal log probabilities in sixteenths of a nat.
     // A word already carries its dictionary frequency. Most of this score
     // belongs to the join (including sentence start), not its internal pairs.
     private double pair(char x,char y){
+        long key=((long)x<<16)|y;
+        int i=slot(key);
+        if(pairKeys[i]==key)return pairValues[i];
+        pairKeys[i]=key;
+        return pairValues[i]=findPair(x,y);
+    }
+    private double findPair(char x,char y){
         int a=language.getInt(8+4*x), b=language.getInt(12+4*x)-1;
         while(a<=b){
             int mid=(a+b)>>>1, off=TABLE_START+mid*4;
@@ -129,6 +155,13 @@ public final class Decoder {
     }
     private double triple(char x,char y,char z){
         if(triples==null)return 0;
+        long key=((long)x<<32)|((long)y<<16)|z;
+        int i=slot(key);
+        if(tripleKeys[i]==key)return tripleValues[i];
+        tripleKeys[i]=key;
+        return tripleValues[i]=findTriple(x,y,z);
+    }
+    private double findTriple(char x,char y,char z){
         int a=triples.getInt(8+4*x), b=triples.getInt(12+4*x)-1;
         long key=((long)y<<16)|z;
         while(a<=b){
@@ -177,7 +210,11 @@ public final class Decoder {
         if(recent.size()>=128) recent.clear();
         recent.put(code,value);
     }
-    public void forget() {recent.clear();clearPath();}
+    public void forget() {
+        recent.clear();clearPath();
+        if(model!=null)model.forget();
+        Arrays.fill(pairKeys,0);Arrays.fill(tripleKeys,0);Arrays.fill(joinKeys,0);
+    }
     private int offset(int index) {return data.getInt(16+index*4);}
     private int u(int pos) {return data.get(pos)&255;}
     private int compare(String key,int off) {
@@ -189,7 +226,15 @@ public final class Decoder {
         return n-key.length();
     }
     private int lower(String key) {
-        int a=0,b=size;
+        if(key.isEmpty()||key.charAt(0)>=128)return lower(key,0,size);
+        int c=key.charAt(0);
+        if(pastKey[c]==0){
+            firstKey[c]=lower(Character.toString((char)c),0,size);
+            pastKey[c]=lower(Character.toString((char)(c+1)),firstKey[c],size)+1;
+        }
+        return lower(key,firstKey[c],pastKey[c]-1);
+    }
+    private int lower(String key,int a,int b) {
         while(a<b) {
             int mid=(a+b)>>>1;
             if(compare(key,offset(mid))<0)a=mid+1;else b=mid;
@@ -198,7 +243,8 @@ public final class Decoder {
     }
     private String utf(int pos,int n) {
         byte[] bytes=new byte[n];
-        for(int i=0;i<n;i++)bytes[i]=data.get(pos+i);
+        data.position(pos);
+        data.get(bytes);
         return new String(bytes,StandardCharsets.UTF_8);
     }
     private Word unpack(int ref,int used) {
@@ -216,8 +262,11 @@ public final class Decoder {
             Word w=unpack(data.getInt(at+i*4),used);
             // Multiple dictionaries can supply the same lexical edge.
             // Entries are sorted by descending score. Count this split once.
-            for(Word prior:values)if(prior.abbreviated==w.abbreviated &&
-                    prior.text.equals(w.text) && prior.spelling.equals(w.spelling))continue entries;
+            for(int j=0;j<values.size();j++){
+                Word prior=values.get(j);
+                if(prior.abbreviated==w.abbreviated&&prior.text.charAt(0)==w.text.charAt(0)&&
+                        prior.text.equals(w.text)&&prior.spelling.equals(w.spelling))continue entries;
+            }
             values.add(w);
         }
         return values;
@@ -228,12 +277,30 @@ public final class Decoder {
         int i=lower(key);
         if(i>=size || compare(key,offset(i))!=0)result=Collections.emptyList();
         else result=read(offset(i),64);
-        cache.put(key,result);return result;
+        // Do not evict the common short spellings with all the failed
+        // substring probes that a long numeric sequence generates.
+        if(!result.isEmpty()||key.length()<=5)cache.put(key,result);
+        return result;
+    }
+    boolean lexical(String code,Word w) {
+        if(w==null||w.used!=code.length())return false;
+        for(Word item:exact(code))
+            if(item.abbreviated==w.abbreviated&&item.text.equals(w.text)&&item.spelling.equals(w.spelling))return true;
+        return false;
     }
     private int weight(String s) {
         if(s.length()>4)return 0;
         long v=0;
         for(int i=0;i<s.length();i++)v=(v<<16)|s.charAt(i);
+        return weight(v);
+    }
+    private int weight(long v) {
+        int i=slot(v);
+        if(joinKeys[i]==v)return joinValues[i];
+        joinKeys[i]=v;
+        return joinValues[i]=findWeight(v);
+    }
+    private int findWeight(long v) {
         int lo=0,hi=pairCount-1;
         while(lo<=hi) {
             int mid=(lo+hi)>>>1;
@@ -480,7 +547,7 @@ public final class Decoder {
     // once. Replacing it only affects the next two transitions. These
     // alternatives have to consume exactly the original keystrokes.
     private double evidence(char a,char b,char c) {
-        int frequency=c==2?0:weight(""+b+c);
+        int frequency=c==2?0:weight(((long)b<<16)|c);
         double lexical=frequency>0?.8+.40*Math.log1p(frequency/1200.0):0;
         return pair(b,c)+triple(a,b,c)+lexical;
     }
@@ -497,12 +564,33 @@ public final class Decoder {
             char a=unit(s,i-2),b=unit(s,i-1),c=unit(s,i);
             score+=.2*pair(b,c)+.1*triple(a,b,c);
             if(i==s.length())break;
-            if(i>=1)score+=.06*Math.log1p(weight(s.substring(i-1,i+1))/1000.0);
-            if(i>=2)score+=.10*Math.log1p(weight(s.substring(i-2,i+1))/1000.0);
+            if(i>=1)score+=.06*Math.log1p(weight(((long)b<<16)|c)/1000.0);
+            if(i>=2)score+=.10*Math.log1p(weight(((long)a<<32)|((long)b<<16)|c)/1000.0);
         }
         return new Word(s,w.spelling,score,w.used,false);
     }
     private static final int PRESERVE=7, ALTERNATES=10;
+    // Select the head from a bounded shortlist. Keep each entry's original
+    // evidence for the user's optional syllable-correction pass. The GRU
+    // cannot insert new text or change the spelling that a user locked.
+    private void chooseSentence(List<Word> out,boolean nine){
+        if(out.size()<2||out.get(0).abbreviated||out.get(0).text.length()<4)return;
+        Word original=out.get(0);
+        int limit=Math.min(nine?8:6,out.size());
+        double[] scores=new double[limit];
+        for(int i=0;i<limit;i++){
+            Word w=out.get(i);
+            if(w.abbreviated)break;
+            double joint=w.score+.35*(model.score(w.text)+w.text.length())+.6*model.association(w.text);
+            int j=i;
+            while(j>0&&scores[j-1]<joint){
+                out.set(j,out.get(j-1));scores[j]=scores[j-1];j--;
+            }
+            out.set(j,w);scores[j]=joint;
+        }
+        // The user can override a changed first choice without paging.
+        if(out.get(0)!=original){out.remove(original);out.add(1,original);}
+    }
     private void recover(String code,List<Word> out,Set<String> distinct) {
         if(out.size()<PRESERVE)return;
         Word best=out.get(0);
@@ -560,6 +648,7 @@ public final class Decoder {
     private String pathCode="",pathSyllable="",pathPrevious="";
     private final List<List<Word>> chart=new ArrayList<>();
     public void clearPath(){
+        if(model!=null)model.reset();
         chart.clear();pathCode="";pathSyllable="";pathPrevious="";
     }
     /** Different word boundaries can produce the same text and reading.
@@ -632,6 +721,7 @@ public final class Decoder {
         int len=code.length();
         boolean correcting=readings.correction!=null;
         boolean sentence=language!=null && len>=CONTEXT_MIN;
+        String personal=recent.get(code);
         boolean longDigits=sentence&&nine&&len>=LONG_DIGITS;
         int width=sentence?(nine?12:10):(nine?8:6);
         Map<String,Word> completed=new HashMap<>();
@@ -675,7 +765,7 @@ public final class Decoder {
                         if(sentence&&!word.abbreviated)score+=fluency(left.text,word.text)+phraseFit(left.text,word.text);
                         if(start>0 && left.abbreviated)score-=4;
                         boolean prune=sentence&&column.size()==width&&score<column.get(width-1).score-2;
-                        if(prune&&end<len)continue;
+                        if(prune&&(end<len||(!correcting&&personal==null&&score<column.get(width-1).score-10)))continue;
                         String spelling=start==0?word.spelling:left.spelling+"'"+word.spelling;
                         Word w=new Word(left.text+word.text,spelling,score,end,word.abbreviated||left.abbreviated);
                         if(!prune)keep(column,w,width);
@@ -714,12 +804,15 @@ public final class Decoder {
                 }
             }
         }
-        String personal=recent.get(code);
-        full.sort((a,b)->Double.compare(b.score+(b.text.equals(personal)?100:0),a.score+(a.text.equals(personal)?100:0)));
+        if(personal==null)full.sort((a,b)->Double.compare(b.score,a.score));
+        else full.sort((a,b)->Double.compare(b.score+(b.text.equals(personal)?100:0),a.score+(a.text.equals(personal)?100:0)));
         partial.sort((a,b)->Double.compare(b.score+.8*b.used,a.score+.8*a.used));
         ArrayList<Word> out=new ArrayList<>();
         Set<String> distinct=new HashSet<>();
-        for(Word w:full)if(distinct.add(w.text) && out.size()<32)out.add(w);
+        for(Word w:full){
+            if(distinct.add(w.text))out.add(w);
+            if(out.size()==32)break;
+        }
         if(longDigits&&!correcting&&syllable.isEmpty()&&personal==null&&!out.isEmpty()
                 &&!out.get(0).abbreviated){
             // Keep abbreviations in their existing positions. Their scores
@@ -731,7 +824,10 @@ public final class Decoder {
             }
             out.subList(0,n).sort((a,b)->Double.compare(b.score,a.score));
         }
-        if(sentence&&!correcting&&syllable.isEmpty())recover(code,out,distinct);
+        if(sentence&&!correcting&&syllable.isEmpty()){
+            if(model!=null&&personal==null)chooseSentence(out,nine);
+            recover(code,out,distinct);
+        }
         for(Word w:partial)if(distinct.add(w.text) && out.size()<48)out.add(w);
         return out;
     }

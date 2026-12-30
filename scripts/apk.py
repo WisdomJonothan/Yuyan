@@ -32,6 +32,8 @@ with zipfile.ZipFile(build/"base.apk","a") as z:
         add(z,out/"data"/name,"assets/"+name,True)
     add(z,Path("data/terms.tsv"),"assets/terms.tsv")
     add(z,Path("data/triples.bin"),"assets/triples.bin",True)
+    add(z,Path("data/sentence.bin"),"assets/sentence.bin",True)
+    add(z,Path("data/association.bin"),"assets/association.bin",True)
     add(z,Path("data/pairs.bin"),"assets/pairs.bin",True)
     add(z,Path("data/qwen-context.tsv"),"assets/qwen-context.tsv")
     add(z,Path("licenses/Apache-2.0.txt"),"assets/Apache-2.0.txt")

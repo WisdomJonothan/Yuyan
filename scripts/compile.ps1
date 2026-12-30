@@ -29,6 +29,18 @@ try {
             throw "Missing out\data\readings.tsv. Rebuild the Windows data using scripts/data.py."
         }
         $options += "/resource:out\data\readings.tsv,Yuyan.Readings.tsv"
+        if (Test-Path -LiteralPath "data\sentence.bin") {
+            if ((Get-Item -LiteralPath "data\sentence.bin").Length -ne 1708816) {
+                throw "Invalid Windows sentence model size."
+            }
+            $options += "/resource:data\sentence.bin,Yuyan.Sentence.bin"
+            if (Test-Path -LiteralPath "data\association.bin") {
+                if ((Get-Item -LiteralPath "data\association.bin").Length -ne 3276808) {
+                    throw "Invalid Windows character association table size."
+                }
+                $options += "/resource:data\association.bin,Yuyan.Association.bin"
+            }
+        }
         $options += "/resource:data\terms.tsv,Yuyan.Terms.tsv"
         $options += "/resource:data\pairs.bin,Yuyan.Pairs.bin"
         $options += "/resource:data\triples.bin,Yuyan.Triples.bin"

@@ -20,6 +20,7 @@ internal sealed partial class Engine
     private readonly Predictor predictor;
     private readonly Dictionary<string, string> memory = new();
     private readonly PersonalWords learned;
+    private readonly SentenceRecall recall=new();
     internal int LearnedCount => learned.Count;
     internal bool LearningError => learned.Error;
     internal const int PageSize = 5;
@@ -63,7 +64,6 @@ internal sealed partial class Engine
         this.predictor = predictor;
         _=Collocations.Shared;
         _=Terms.Shared;
-        _=SentenceRecall.Shared;
         learned=new PersonalWords(personalFile);
         learned.Enable(settings.Learn);
         rime.Use(settings.Schema);
@@ -92,7 +92,7 @@ internal sealed partial class Engine
         return learned.Clear();
     }
 
-    internal void ClearMemory() { memory.Clear(); Reset(); }
+    internal void ClearMemory() { memory.Clear(); selectedWords.Clear(); Reset(); }
     internal void DismissHint() => Hint = "";
     internal void Reset()
     {
@@ -113,6 +113,7 @@ internal sealed partial class Engine
     internal void ClearCode()
     {
         otherOrder=null; OriginalOrder=false;
+        recall.Clear();
         ClearCorrection();
         Raw = Preedit = Hint = Source = "";
         Choices = new List<Choice>();
@@ -143,7 +144,11 @@ internal sealed partial class Engine
         string[] parts = Preedit.Split(new[] { ' ', '\'' }, StringSplitOptions.RemoveEmptyEntries);
         units=parts;
         syllables = parts.Length;
-        int limit = CanSuggest || settings.Sentence && syllables>=3 ? 24 : 8;
+        // An unfinished consonant cannot yet be used for sentence expansion.
+        // Leave later native pages for MovePage to fetch on demand.
+        bool complete=syllables>=3 && parts.All(s=>(s.Length>=2 || s is "a" or "e" or "o") &&
+            "aeiouvngr".Contains(s[s.Length-1]));
+        int limit = CanSuggest || settings.Sentence && complete ? 24 : 8;
         bool components = !settings.Double && Raw.StartsWith("u",StringComparison.Ordinal);
         isTool = components || Calculator;
         if (isTool)
@@ -202,17 +207,20 @@ internal sealed partial class Engine
                 }
                 if (Source=="" && settings.Sentence && !Private && settings.Scheme==0 &&
                     Cursor==Raw.Length && Choices.Count>0 && parts.Length>=4 && parts.Length<=24 &&
-                    Choices[0].Text.Length==parts.Length && Choices[0].Text.All(Prediction.Han) &&
-                    parts.All(s=>(s.Length>=2 || s is "a" or "e" or "o") && "aeiouvngr".Contains(s[s.Length-1])))
+                    complete && Choices[0].Text.Length==parts.Length && Choices[0].Text.All(Prediction.Han))
                 {
                     if(parts.Length<=16)SentenceEnd(parts);
-                    var expanded=SentenceRecall.Shared.Expand(parts,Choices,Source=="");
+                    var expanded=recall.Expand(parts,Choices,Source=="");
                     if(expanded!=null)
                     {
                         otherOrder=Choices;otherSource=Source;Choices=expanded;
-                        if(Choices[0].Index==Choice.Variant)Source="整句";
+                        if(Choices[0]!=otherOrder[0])Source="整句";
                     }
                 }
+                if(!Private && settings.Sentence && settings.Scheme==0 && Cursor==Raw.Length &&
+                   Source is "" or "整句" or "语境" && parts.Length>=3 && parts.Length<=24 &&
+                   (settings.Pins.Count>0 || selectedWords.Count>0 || learned.Count>0))
+                    ApplyPreferredWords(parts);
             }
             var extras = new List<string>();
             if (settings.English && Raw.Length>=2) extras.AddRange(lexicon.English(Raw).Take(2));
@@ -404,7 +412,7 @@ internal sealed partial class Engine
         int i = Page * PageSize + position;
         if (i < 0 || i >= Choices.Count) return Taken;
         var item = Choices[i];
-        if (Editing) { ReplaceAt(item.Text); return Taken; }
+        if (Editing) { ReplaceAt(item); return Taken; }
         string value = item.Index < 0 ? item.Text : rime.Select(item.Index);
         if (value.Length == 0)
         {
@@ -417,6 +425,13 @@ internal sealed partial class Engine
         }
         if (!Private && settings.Learn && deliberate && !Partial && i>0 && item.Index!=-1 &&
             value.Length==syllables && value.Length<=4)learned.Remember(PinCode,value);
+        if (!Private && deliberate && !Partial && settings.Scheme==0)
+        {
+            if(i>0 && item.Index!=-1 && value.Length==syllables && value.Length>=2 &&
+               value.Length<=4 && value.All(Prediction.Han))
+                RememberForSentences(Raw,value);
+            if(i==0 && Source=="已改")ConfirmCorrections(value);
+        }
         if (!Private && settings.Remember && !Partial && item.Index!=-1 &&
             i > 0 && Raw.Length >= 2 && Raw.Length <= 24 && value.Length <= 8)
         {

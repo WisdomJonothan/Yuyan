@@ -126,6 +126,11 @@ public final class KeyboardUiTest {
         render("compare-sentences","1–5");
         press("⌃","×");spell("zhengming");press("改字");
         render("change-word","证明 → 正名");
+        press("返回","×");spell("tashita");press("改字","她");render("linked-edit","同改 1 处");
+        press("放弃修改","×");
+        ime.getSharedPreferences("settings",Context.MODE_PRIVATE).edit().putBoolean("learnWords",true).commit();
+        input(InputType.TYPE_CLASS_TEXT);spell("zhengmingjintianqugongsi");press("改字","郑","记词","郑","明");
+        render("remember-range","记住这个词");
     }
     @Test public void changeWordBoundaryAndKeepOtherWords()throws Exception{
         Decoder model=(Decoder)field("model").get(ime);
@@ -217,6 +222,117 @@ public final class KeyboardUiTest {
         press("返回");assertEquals("",ime.output.toString());
     }
 
+    private Decoder.Word synthetic(String text,String py,boolean nine){
+        String letters=py.replace("'","");
+        return new Decoder.Word(text,py,0,letters.length(),false);
+    }
+    @Test public void confirmedPhrasesEmbedWithoutOverwritingAnUncertainFirst(){
+        for(boolean nine:new boolean[]{false,true}){
+            String code=nine?Decoder.digits("zhengming"):"zhengming";
+            String sentence=nine?Decoder.digits("zhengminghezhengming"):"zhengminghezhengming";
+            Decoder.Word name=synthetic("郑明","zheng'ming",nine);
+            Decoder.Word plain=synthetic("证明和证明","zheng'ming'he'zheng'ming",nine);
+            PersonalWords terms=new PersonalWords();
+            java.util.ArrayList<Decoder.Word> choices=new java.util.ArrayList<>();
+            choices.add(plain);
+            assertTrue(terms.learn(code,name));
+            assertEquals("郑明和郑明",terms.embed(sentence,choices).text);
+            assertSame(plain,choices.get(0));
+            assertTrue(terms.learn(code,name));
+            PersonalWords loaded=new PersonalWords();loaded.load(terms.save(),terms.readings());
+            assertSame(loaded.embed(sentence,choices),choices.get(0));
+            assertSame(plain,choices.get(1));assertEquals(2,choices.size());
+            loaded.remove(code);assertEquals(0,loaded.size());assertEquals("",loaded.readings());
+            PersonalWords old=new PersonalWords();old.load(terms.save());
+            assertNull(old.embed(sentence,choices));
+        }
+        PersonalWords terms=new PersonalWords();
+        String code=Decoder.digits("liming");
+        assertTrue(terms.learn(code,synthetic("李明","li'ming",true),true));
+        java.util.ArrayList<Decoder.Word> choices=new java.util.ArrayList<>();
+        choices.add(synthetic("我理秘密","wo'li'mi'mi",true));
+        assertEquals("我李明",terms.embed(Decoder.digits("woliming"),choices).text);
+        assertEquals("我理秘密",choices.get(0).text);
+    }
+    @Test public void rememberOnlyTheSelectedRangeAndRestoreOriginal()throws Exception{
+        SharedPreferences prefs=ime.getSharedPreferences("settings",Context.MODE_PRIVATE);
+        prefs.edit().putBoolean("memory",false).putBoolean("learnWords",true).commit();
+        input(InputType.TYPE_CLASS_TEXT);
+        spell("zhengmingjintianqugongsi");
+        press("改字","郑","记词","郑","明","记住这个词");
+        SharedPreferences store=ime.getSharedPreferences("learned",Context.MODE_PRIVATE);
+        String before=store.getString("words","");
+        assertEquals("zhengming\t郑明\n",before);
+        assertEquals("",ime.output.toString());
+        press("上屏");assertEquals("郑明今天去公司",ime.output.toString());
+        assertEquals(before,store.getString("words",""));
+        input(InputType.TYPE_CLASS_TEXT);spell("zhengmingjintianqugongsi");
+        assertNotNull(find(keyboard,"已学 · 还原"));
+        press("已学 · 还原","语燕  ·  空格");
+        assertEquals("郑明今天去公司证明今天去公司",ime.output.toString());
+        input(InputType.TYPE_CLASS_TEXT);spell("zhengmingjintianqugongsi");press("改字","记词");
+        View stale=described(keyboard,"选词第1字 ");assertNotNull(stale);
+        ime.info.imeOptions=EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+        input(InputType.TYPE_CLASS_TEXT);assertTrue(stale.performClick());
+        assertNull(field("learned").get(ime));
+        spell("zhengmingjintianqugongsi");press("改字");assertNull(find(keyboard,"记词"));
+        assertEquals(before,store.getString("words",""));
+    }
+    @Test public void linkedChangesPreviewAndUndoAsOneStep(){
+        spell("tashita");press("改字","她","同改 1 处");
+        assertEquals("",ime.output.toString());assertNotNull(find(keyboard,"她是她"));
+        press("撤回上步");assertNotNull(find(keyboard,"她是他"));
+        press("同改 1 处","完成","撤销");assertNotNull(find(keyboard,"他是他"));
+        press("改字","她","同改 1 处","上屏");assertEquals("她是她",ime.output.toString());
+        assertEquals(1,ime.attempts);
+    }
+    @Test public void manualEditsNeverOverwrittenByACombinedPreview()throws Exception{
+        Decoder model=(Decoder)field("model").get(ime);
+        String text="他和他和他",py="ta'he'ta'he'ta",code=py.replace("'","");
+        Decoder.Word w=synthetic(text,py,false);
+        WordEditor draft=new WordEditor(code,"",w);
+        draft.selected=0;
+        for(WordEditor.Option item:draft.choices(model).singles)if(item.after.equals("它")){draft.replace(item);break;}
+        assertEquals("它和他和他",draft.text());
+        draft.selected=2;
+        for(WordEditor.Option item:draft.choices(model).singles)if(item.after.equals("她")){draft.replace(item);break;}
+        assertEquals("它和她和他",draft.text());
+        java.util.List<WordEditor.Link> links=draft.links(java.util.Collections.singletonList(w));
+        assertFalse(links.isEmpty());
+        for(WordEditor.Link link:links)assertTrue(link.text.startsWith("它和她"));
+        draft.apply(links.get(0));assertEquals("它和她和她",draft.text());
+        draft.undo();assertEquals("它和她和他",draft.text());
+        draft.undo();assertEquals("它和他和他",draft.text());
+    }
+    @Test public void tapAnExpandedFirstCharacterDirectly()throws Exception{
+        spell("zhengmingjintianqugongsi");press("⌄");
+        TextView first=described(keyboard,"改首选第1字 ");assertNotNull(first);
+        assertTrue(first.performClick());press("郑","上屏");
+        assertEquals("郑明今天去公司",ime.output.toString());
+    }
+
+    @Test public void forgetExactlyOneWordInSettings(){
+        SharedPreferences store=ime.getSharedPreferences("learned",Context.MODE_PRIVATE);
+        store.edit().putString("words","liming\t李明\nzhengming\t郑明\n")
+                .putString("readings","liming\tli'ming\t2\nzhengming\tzheng'ming\t3\n").commit();
+        org.robolectric.android.controller.ActivityController<HomeActivity> home=
+                Robolectric.buildActivity(HomeActivity.class).setup();
+        try{
+            TextView button=find(home.get().getWindow().getDecorView(),"管理已记住的词");
+            assertTrue(button.performClick());
+            android.app.AlertDialog picker=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            android.widget.ListView list=picker.getListView();
+            assertEquals(2,list.getCount());
+            assertTrue(list.getItemAtPosition(0).toString().contains("郑明"));
+            assertTrue(list.performItemClick(null,0,0));
+            android.app.AlertDialog confirm=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            assertTrue(confirm.getButton(DialogInterface.BUTTON_POSITIVE).performClick());
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals("liming\t李明\n",store.getString("words",""));
+            assertEquals("liming\tli'ming\t2\n",store.getString("readings",""));
+        }finally{home.pause().stop().destroy();}
+    }
+
     private void digits(String value){
         String[] groups={"","","ABC","DEF","GHI","JKL","MNO","PQRS","TUV","WXYZ"};
         for(char n:value.toCharArray())press(n+"  "+groups[n-'0']);
@@ -288,9 +404,17 @@ public final class KeyboardUiTest {
     @Test public void enabledTermsCanAppearInsideSentences()throws Exception{
         Decoder d=(Decoder)field("model").get(ime);
         TermLexicon lex=new TermLexicon(ime.getAssets().open("terms.tsv"));
+        for(String keys:new String[]{"shenduxuexi","sdxx",Decoder.digits("shenduxuexi"),Decoder.digits("sdxx")}){
+            Decoder.Word term=lex.lookup(d,keys,"","",TermLexicon.TECH).stream()
+                    .filter(w->w.text.equals("深度学习")).findFirst().get();
+            assertTrue(lex.lexical(keys,term,TermLexicon.TECH));
+            assertFalse(lex.lexical(keys,term,TermLexicon.OFFICE));
+            assertFalse(lex.lexical(keys+"a",term,TermLexicon.TECH));
+        }
         String code="woxueshenduxuexile";
         for(String keys:new String[]{code,Decoder.digits(code)}){
             java.util.List<Decoder.Word> choices=lex.lookup(d,keys,"","",TermLexicon.TECH);
+            assertFalse(lex.lexical(keys,choices.stream().filter(w->w.text.equals("我学深度学习了")).findFirst().get(),TermLexicon.TECH));
             assertTrue(choices.stream().limit(3).anyMatch(w->w.text.equals("我学深度学习了")&&w.used==keys.length()));
         }
         // The same key sequence is independent of the on/off state of another group.

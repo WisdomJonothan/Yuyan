@@ -9,9 +9,9 @@ artifacts=root/"artifacts"
 cli=argparse.ArgumentParser()
 cli.add_argument("--preview",action="store_true",help="Verify local trial packages separately from the release")
 preview=cli.parse_args().preview
-files=[artifacts/("Yuyan-0.1.5-"+n) for n in ("Windows-x64-Setup.exe","Windows-x64-Portable.zip")]
-files.append(artifacts/("Yuyan-Android-Preview.apk" if preview else "Yuyan-0.1.5-Android.apk"))
-files.append(artifacts/"Yuyan-0.1.5-iOS-Source.zip")
+files=[artifacts/("Yuyan-0.1.6-"+n) for n in ("Windows-x64-Setup.exe","Windows-x64-Portable.zip")]
+files.append(artifacts/("Yuyan-Android-Preview.apk" if preview else "Yuyan-0.1.6-Android.apk"))
+files.append(artifacts/"Yuyan-0.1.6-iOS-Source.zip")
 setup,portable,apk,ios=files
 payload=root/"out/payload.zip"
 with zipfile.ZipFile(payload) as w, zipfile.ZipFile(apk) as a, zipfile.ZipFile(ios) as i, zipfile.ZipFile(portable) as z:
@@ -42,14 +42,16 @@ with zipfile.ZipFile(payload) as w, zipfile.ZipFile(apk) as a, zipfile.ZipFile(i
     for name,path in [("pinyin.yym","out/mobile/pinyin.yym"),("follow.tsv","out/mobile/follow.tsv"),
                       ("syllables.txt","out/mobile/syllables.txt"),("joins.bin","out/data/joins.bin"),
                       ("triples.bin","data/triples.bin"),("terms.tsv","data/terms.tsv"),("pairs.bin","data/pairs.bin"),
+                      ("sentence.bin","data/sentence.bin"),
+                      ("association.bin","data/association.bin"),
                       ("symbols.tsv","data/symbols.tsv"),("qwen-context.tsv","data/qwen-context.tsv"),
                       ("Apache-2.0.txt","licenses/Apache-2.0.txt"),("LICENSE.txt","LICENSE"),("NOTICE.txt","NOTICE.md")]:
         verify(a,"assets/"+name,path)
         verify(i,"Yuyan-iOS/Resources/"+name,path)
-    for name in ("pinyin.yym","joins.bin","pairs.bin","triples.bin"):
+    for name in ("pinyin.yym","joins.bin","pairs.bin","triples.bin","sentence.bin","association.bin"):
         if a.getinfo("assets/"+name).compress_type!=zipfile.ZIP_STORED:
             raise ValueError("APK lookup tables must support mmap")
-    for name in ("Keyboard.mm","App.m","Decoder.hpp","Editing.hpp","Yuyan.xcodeproj/project.pbxproj"):
+    for name in ("Keyboard.mm","App.m","Decoder.hpp","Editing.hpp","SentenceModel.hpp","Yuyan.xcodeproj/project.pbxproj"):
         verify(i,"Yuyan-iOS/"+name,"mobile/ios/"+name)
     verify(w,"QuickStart.txt","docs/quickstart.md")
     verify(i,"Yuyan-iOS/README.md","docs/ios.md")

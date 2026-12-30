@@ -315,12 +315,12 @@ internal sealed class Dashboard : Form
             RefreshCount();
         },false,local);
         clear.Enabled=!engine.Private;
-        L("只记明确改选的 1–4 字候选和对应编码，保存在这台电脑的当前用户下。",
+        L("只在本机记明确改选的 1–4 字词和编码。全拼整句也会参考选过的 2–4 字词。",
             18,92,588,30,13,false,Style.Quiet,local);
         L("关闭后暂停使用，已记内容仍保留。隐私模式下不读写个人词表。",
             18,126,588,30,13,false,Style.Quiet,local);
         RefreshCount();
-        L("试试改字，选完后按退格可撤销。",31,509,407,37,13,false,Style.Quiet);
+        L("可连续改几处，退格逐次撤回，按空格确认。",31,509,407,37,13,false,Style.Quiet);
         Btn("试打长句",505,508,148,40,()=>Example("","bangwodaibeikafei"),true);
     }
 
@@ -539,7 +539,7 @@ internal sealed class Dashboard : Form
             new[]{"切换输入法","Win + 空格选择语燕。轻按 Shift 切换中英文。"},
             new[]{"选词与编辑","空格或 1–5 选词，右击置顶。← → 改拼音，- = 翻页。"},
             new[]{"整句候选","下划线标出改动。首页按减号可切换回原顺序。"},
-            new[]{"整句改字","点拼音或按 ↑，← → 移动，选字后按空格。退格撤销。"},
+            new[]{"整句改字","点拼音或按 ↑，可连续改字。退格逐次撤回，空格确认。"},
             new[]{"原文与取消","回车上屏原文。Esc 取消。用单引号分音，如 xi'an。"},
             new[]{"模型建议","Tab 仅在有建议时采纳。隐私模式暂停模型和记忆。"},
             new[]{"常用工具","orq 日期，osj 时间，oxq 星期。v12+8*3 计算。"},

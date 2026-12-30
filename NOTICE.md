@@ -7,6 +7,8 @@
 - 五笔画数据 rime-stroke，版本 f82e1d854e8bed022a743e6bbdeb798b6193ce07，LGPL-3.0。https://github.com/rime/rime-stroke/tree/f82e1d854e8bed022a743e6bbdeb798b6193ce07 。作者名单和许可证分别见 stroke-AUTHORS.txt 与 stroke-LICENSE.txt。语燕将笔画编码与拆字索引合并并按字频排序。码表说明及原始数据来源见上游 stroke.dict.yaml。
 - 万象拼音数据，amzxyz 与项目贡献者。仅引用 [jichu.dict.yaml 词典](https://github.com/amzxyz/rime-wanxiang-data/tree/eec6c4d597d86b2eddf7df744e94e83a42921a6d/dicts)，按照 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 使用。语燕去除声调、筛选词条，将词频与雾凇拼音合并并编译二进制索引。未引用万象的程序代码。参见[上游许可范围](https://github.com/amzxyz/rime-wanxiang-data/blob/eec6c4d597d86b2eddf7df744e94e83a42921a6d/LICENSE-SCOPE.md)。
 - 字间搭配表 pairs.bin、triples.bin 由语燕对 [LCCC-base 训练集](https://huggingface.co/datasets/silver/lccc/tree/5bd582fa28cd7143f2f9c852e08e23089d677c44) 与 [DALabCommunity 的 Haidass-Chat-2.0-146M-Data](https://huggingface.co/datasets/DALabCommunity/Haidass-Chat-2.0-146M-Data/tree/1215c7d20ee5e1a8c0e7b4111a13b65278da9e77/zh) 第一份中文合成对话分片进行切分、计数、过滤和量化后生成。Haidass 数据采用 Apache License 2.0，随包附 Apache-2.0.txt，仓库见 [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt)。不分发原始对话。处理代码见 scripts/dialogue.py 和 scripts/context.py。
+- sentence.bin 是本项目在上述 LCCC-base 和 Haidass 中文训练分片上训练的字符级 GRU。训练脚本 scripts/sentence.py 仅提取 3–24 字汉字片段，训练后把输入投影折叠到字表，输入和输出行分别量化。未引入外部模型权重或打包 PyTorch。语料来源及许可同上。
+- association.bin 由 scripts/association.py 对同一批语料中 4–24 字的片段统计、平滑和量化生成，记录同句中间隔至少一个字的有向搭配。上述两项共使用 35,267,173 个训练片段作为输入，合计 265,096,083 个汉字。来源与许可同上。
 - 可选推理由独立安装的 Ollama 和 Qwen3 0.6B 提供。发行包不含模型权重、Ollama 或其运行库。手机词语联想表由此模型在公开词表的前缀上生成。模型说明及 Apache-2.0 许可见 https://ollama.com/library/qwen3:0.6b 。
 
 词典和二进制的固定来源、校验值、处理代码见同版本 scripts/data.py 和 scripts/lexical.py。构建工具使用 LLVM-MinGW 和 .NET SDK。语燕与上述上游项目及其维护者没有隶属关系。

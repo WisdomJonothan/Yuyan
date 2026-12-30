@@ -10,6 +10,8 @@ from xml.etree import ElementTree
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 ROOT=Path(__file__).resolve().parents[1]
+VERSION="0.1.6"
+BUILD=5
 IOS=ROOT/"mobile/ios"
 RES=IOS/"Resources"
 ASSETS={
@@ -21,13 +23,15 @@ ASSETS={
     "terms.tsv":"data/terms.tsv",
     "pairs.bin":"data/pairs.bin",
     "triples.bin":"data/triples.bin",
+    "sentence.bin":"data/sentence.bin",
+    "association.bin":"data/association.bin",
     "Apache-2.0.txt":"licenses/Apache-2.0.txt",
     "qwen-context.tsv":"data/qwen-context.tsv",
     "LICENSE.txt":"LICENSE",
     "NOTICE.txt":"NOTICE.md",
 }
 PROJECT=[
-    "App.m","App-Info.plist","Keyboard.mm","Keyboard-Info.plist","Decoder.hpp","Editing.hpp","PrivacyInfo.xcprivacy",
+    "App.m","App-Info.plist","Keyboard.mm","Keyboard-Info.plist","Decoder.hpp","Editing.hpp","SentenceModel.hpp","PrivacyInfo.xcprivacy",
     "Assets.xcassets/Contents.json","Assets.xcassets/AppIcon.appiconset/Contents.json",
     "Assets.xcassets/AppIcon.appiconset/Icon.png","Assets.xcassets/Swallow.imageset/Contents.json",
     "Assets.xcassets/Swallow.imageset/Icon.png","Yuyan.xcodeproj/project.pbxproj",
@@ -67,6 +71,10 @@ def verify():
     if ext["NSExtensionPointIdentifier"]!="com.apple.keyboard-service" or ext["NSExtensionAttributes"]["RequestsOpenAccess"]:
         raise ValueError("Unexpected keyboard configuration")
     text=(IOS/"Yuyan.xcodeproj/project.pbxproj").read_text(encoding="utf8")
+    for setting,expected in [("MARKETING_VERSION",VERSION),("CURRENT_PROJECT_VERSION",str(BUILD))]:
+        values=re.findall(r"^\s*"+setting+r"\s*=\s*([^;]+);",text,re.M)
+        if not values or any(value!=expected for value in values):
+            raise ValueError("Mismatched iOS build setting: "+setting)
     ids=re.findall(r"^\s*([0-9A-F]{24}) = \{ isa =",text,re.M)
     if len(ids)!=len(set(ids)) or set(ids)!=set(re.findall(r"[0-9A-F]{24}",text)):
         raise ValueError("Inconsistent Xcode object references")
@@ -104,16 +112,31 @@ def verify():
         raise ValueError("Invalid joins table")
     for name,kind,stride in [("pairs.bin",b"YYB1",4),("triples.bin",b"YYT1",5)]:
         raw=(RES/name).read_bytes()
+        if raw!=(ROOT/ASSETS[name]).read_bytes():
+            raise ValueError("Stale probability table: "+name)
         magic,n,*offsets=struct.unpack_from("<4sI65537I",raw)
         if magic!=kind or len(raw)!=262156+n*stride or offsets[0] or offsets[-1]!=n or any(a>b for a,b in zip(offsets,offsets[1:])):
             raise ValueError("Invalid probability table: "+name)
+    model=(RES/"sentence.bin").read_bytes()
+    if model!=(ROOT/ASSETS["sentence.bin"]).read_bytes() or len(model)<16:
+        raise ValueError("Stale or truncated sentence model")
+    magic,v,h,version=struct.unpack_from("<4sIII",model)
+    if (magic,v,h,version)!=(b"YYN1",6144,64,1) or len(model)!=16+14*v+12*h*(h+1)+4*v*h:
+        raise ValueError("Invalid sentence model")
+    tokens=struct.unpack_from(f"<{v}H",model,16)
+    if tokens[:3]!=(0,1,2) or min(tokens[3:])<0x3400 or len(set(tokens))!=v:
+        raise ValueError("Invalid sentence vocabulary")
+    pairs=(RES/"association.bin").read_bytes()
+    if pairs!=(ROOT/ASSETS["association.bin"]).read_bytes() or len(pairs)!=8+2560*2560//2 or \
+            struct.unpack_from("<4sI",pairs)!=(b"YYS1",2560):
+        raise ValueError("Invalid sentence association table")
     print(f"Verified {items:,} lexical entries, {len(ids)} Xcode objects and {len(ASSETS)} assets")
 
 def package():
     files={name:IOS/name for name in PROJECT}
     files.update({"Resources/"+name:RES/name for name in ASSETS})
     files["README.md"]=ROOT/"docs/ios.md"
-    dest=ROOT/"artifacts/Yuyan-0.1.5-iOS-Source.zip"
+    dest=ROOT/f"artifacts/Yuyan-{VERSION}-iOS-Source.zip"
     dest.parent.mkdir(exist_ok=True)
     with ZipFile(dest,"w") as z:
         for name,path in files.items():

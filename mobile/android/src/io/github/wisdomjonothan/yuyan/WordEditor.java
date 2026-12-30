@@ -35,8 +35,10 @@ final class WordEditor {
     Decoder.Word result(){return new Decoder.Word(text,String.join("'",sounds),0,code.length(),false);}
 
     static final class Option {
-        final String before,after,preview,spelling,reading;
-        Option(String before,Decoder.Word word,String preview,String spelling){
+        final int start;
+        final String before,after,preview,spelling,reading,oldSound;
+        Option(int start,String oldSound,String before,Decoder.Word word,String preview,String spelling){
+            this.start=start;this.oldSound=oldSound;
             this.before=before;after=word.text;reading=word.spelling;
             this.preview=preview;this.spelling=spelling;
         }
@@ -70,7 +72,7 @@ final class WordEditor {
                 String spelling=prefix+w.spelling+suffix;
                 if(!filter.isEmpty() && !spelling.equals(filter) && !spelling.startsWith(filter+"'"))continue;
                 String preview=text.substring(0,start)+w.text+text.substring(end);
-                out.add(new Option(before,w,preview,spelling));
+                out.add(new Option(start,join(start,end),before,w,preview,spelling));
             }
         }
         return out;
@@ -92,7 +94,110 @@ final class WordEditor {
         }
         return result;
     }
+    private BitSet touched=new BitSet();
+    private final Deque<Snapshot> undo=new ArrayDeque<>();
+    private Option last;
+    int anchor=-1,limit=-1;
+    boolean naming;
+    private static final class Snapshot {
+        final String text;
+        final String[] sounds;
+        final BitSet touched;
+        final Option last;
+        Snapshot(WordEditor draft) {
+            text=draft.text;sounds=draft.sounds;touched=draft.touched;last=draft.last;
+        }
+    }
+    private void save(){
+        if(undo.size()==48)undo.removeLast();
+        undo.push(new Snapshot(this));selected=-1;stopNaming();
+    }
+    void undo(){
+        if(undo.isEmpty())return;
+        Snapshot old=undo.pop();
+        text=old.text;sounds=old.sounds;touched=old.touched;last=old.last;
+        selected=-1;stopNaming();
+    }
+    String original(){return original;}
+    void stopNaming(){naming=false;anchor=limit=-1;}
+    void startNaming(){naming=true;anchor=limit=-1;selected=-1;}
+    void mark(int index){
+        if(anchor<0||limit>=0){anchor=index;limit=-1;return;}
+        if(index==anchor || Math.abs(index-anchor)>=6){anchor=index;return;}
+        limit=Math.max(anchor,index);anchor=Math.min(anchor,index);
+    }
+    Decoder.Word word(){
+        if(!naming||anchor<0||limit<=anchor)return null;
+        String py=join(anchor,limit+1);
+        return new Decoder.Word(text.substring(anchor,limit+1),py,0,py.replace("'","").length(),false);
+    }
+    static final class Link {
+        final String text;
+        final String[] sounds;
+        final BitSet touched;
+        final int count;
+        final boolean repeat;
+        Link(String value,String[] py,BitSet positions,int changes,boolean repeated){
+            text=value;sounds=py;touched=positions;count=changes;repeat=repeated;
+        }
+    }
+    private boolean allowed(String[] value){
+        if(filter.isEmpty())return true;
+        String reading=String.join("'",value);
+        return filter.equals(reading)||reading.startsWith(filter+"'");
+    }
+    /** Combine edits only when every boundary is known. Subsequent automatic
+     * suggestions cannot overwrite a character the user already touched. */
+    List<Link> links(List<Decoder.Word> ranked){
+        List<Link> proposals=new ArrayList<>();
+        if(!changed())return proposals;
+        if(last!=null && last.before.length()==last.after.length()){
+            StringBuilder value=new StringBuilder(text);
+            String[] py=sounds.clone(),next=last.reading.split("'");
+            BitSet edits=(BitSet)touched.clone();
+            int n=last.before.length(),count=0;
+            for(int i=0;i+n<=sounds.length;i++){
+                int mark=edits.nextSetBit(i);
+                if(mark>=0 && mark<i+n)continue;
+                if(!text.startsWith(last.before,i)||!join(i,i+n).equals(last.oldSound))continue;
+                value.replace(i,i+n,last.after);
+                System.arraycopy(next,0,py,i,n);edits.set(i,i+n);count++;
+            }
+            if(count>0 && allowed(py))proposals.add(new Link(value.toString(),py,edits,count,true));
+        }
+        Set<String> seen=new HashSet<>();
+        if(!proposals.isEmpty())return proposals;
+        for(int i=0;i<Math.min(20,ranked.size())&&proposals.size()<2;i++){
+            Decoder.Word w=ranked.get(i);
+            if(w.text.length()!=text.length()||!supports(code,w))continue;
+            String[] parts=w.spelling.split("'");
+            BitSet edits=(BitSet)touched.clone();
+            StringBuilder value=new StringBuilder(text);
+            String[] py=sounds.clone();int count=0;
+            boolean aligned=true;
+            for(int j=0;j<parts.length;j++){
+                if(!parts[j].equals(sounds[j]) && (!nine || !Decoder.digits(parts[j]).equals(Decoder.digits(sounds[j])))){
+                    aligned=false;break;
+                }
+                if(!edits.get(j)&&value.charAt(j)!=w.text.charAt(j)){
+                    edits.set(j);value.setCharAt(j,w.text.charAt(j));py[j]=parts[j];count++;
+                }
+            }
+            if(aligned && count>0 && count<=2 && allowed(py) && seen.add(value.toString()))
+                proposals.add(new Link(value.toString(),py,edits,count,false));
+        }
+        return proposals;
+    }
+    void apply(Link link){
+        save();text=link.text;sounds=link.sounds;touched=link.touched;last=null;
+    }
     void replace(Option choice) {
-        text=choice.preview;sounds=choice.spelling.split("'");selected=-1;
+        save();
+        int start=choice.start,before=choice.before.length(),after=choice.after.length();
+        BitSet marks=touched.get(0,start);
+        marks.set(start,start+after);
+        for(int j=touched.nextSetBit(start+before);j>=0;j=touched.nextSetBit(j+1))
+            marks.set(j+after-before);
+        touched=marks;last=choice;text=choice.preview;sounds=choice.spelling.split("'");
     }
 }

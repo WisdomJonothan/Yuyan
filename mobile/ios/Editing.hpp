@@ -20,6 +20,18 @@ class Terminology {
 public:
     static constexpr unsigned tech=1,office=2,engineering=4;
     size_t size() const {return entries.size();}
+    // Only a standalone entry from an enabled group qualifies. A generated
+    // sentence containing the term is never itself a dictionary entry.
+    bool lexical(View code,const Candidate &word,unsigned groups) const {
+        if(!groups || code.size()<2 || code.size()>24 || word.used!=code.size())return false;
+        bool nine=code.front()<='9';
+        for(const auto &e:entries){
+            if(!(e.group&groups) || e.word!=word.text || e.spelling!=word.spelling)continue;
+            const Text &key=word.shortCode?(nine?e.shortDigits:e.initials):(nine?e.digits:e.letters);
+            if(code==key)return true;
+        }
+        return false;
+    }
     void load(View data){
         entries.clear();
         while(!data.empty()){
@@ -84,67 +96,171 @@ public:
     }
 };
 
-// Only a deliberate, whole-word selection can enter durable storage. In
-// particular, a context, the raw document and arbitrary snippets are never
-// passed to this class. Stored preferences can reorder, never add, a choice.
+// The key stream and sentence context are transient. Only a deliberately
+// chosen short word, its typed code and its reading can enter preferences.
 class WordMemory {
+public:
+    struct Entry {
+        Text code,word,spelling;
+        bool confirmed=false,explicitSave=false;
+    };
+    struct Suggestion {
+        Text text;
+        bool first=false;
+    };
+private:
     static constexpr size_t limit=256;
-    std::vector<std::pair<Text,Text>> words;
+    std::vector<Entry> words;
     static bool valid(View code,View word){
         if(code.size()<2 || code.size()>24 || word.size()<6 || word.size()>18 || !Decoder::han(word))return false;
         return code.find_first_not_of("abcdefghijklmnopqrstuvwxyz")==View::npos ||
                code.find_first_not_of("23456789")==View::npos;
     }
+    static bool aligned(View text,View py){
+        return !py.empty() && py.front()!='\'' && py.back()!='\'' &&
+               py.find("''")==View::npos && py.find_first_not_of("abcdefghijklmnopqrstuvwxyz'")==View::npos &&
+               1+size_t(std::count(py.begin(),py.end(),'\''))==text.size()/3;
+    }
+    static Text keys(View spelling,bool nine){
+        return nine?Decoder::digits(spelling):Decoder::letters(spelling);
+    }
     auto find(View code) const {
-        return std::find_if(words.begin(),words.end(),[&](const auto &w){return w.first==code;});
+        return std::find_if(words.begin(),words.end(),[&](const auto &w){return w.code==code;});
     }
 public:
     void clear(){words.clear();}
     size_t size() const {return words.size();}
-    bool record(View code,const Candidate &w,bool permitted){
-        if(!permitted || w.used!=code.size() || !valid(code,w.text))return false;
-        // A completion can consume every key without actually matching the
-        // whole spelling. Only remember full pinyin or exact initials.
-        Text full=Decoder::letters(w.spelling),initials;
-        for(size_t i=0;i<w.spelling.size();++i)
-            if(i==0 || w.spelling[i-1]=='\'')initials+=w.spelling[i];
-        if(initials.size()!=w.text.size()/3)return false;
-        if(code.front()<='9'){full=Decoder::digits(full);initials=Decoder::digits(initials);}
-        if(code!=full && code!=initials)return false;
+    const Entry &at(size_t i) const {return words.at(i);}
+    bool remove(size_t i){
+        if(i>=words.size())return false;
+        words.erase(words.begin()+i);
+        return true;
+    }
+    bool record(View code,const Candidate &w,bool permitted,bool explicitSave=false){
+        if(!permitted || w.used!=code.size() || !valid(code,w.text) || !aligned(w.text,w.spelling))return false;
+        bool nine=code.front()<='9',full=!w.shortCode && keys(w.spelling,nine)==code;
+        if(!full){
+            if(!w.shortCode)return false;
+            Text initials;
+            for(size_t i=0;i<w.spelling.size();++i)
+                if(i==0 || w.spelling[i-1]=='\'')initials+=w.spelling[i];
+            if(explicitSave || keys(initials,nine)!=code)return false;
+        }
         auto pos=find(code);
+        bool repeated=full && pos!=words.end() && pos->word==w.text && pos->spelling==w.spelling;
+        bool confirmed=explicitSave || repeated;
+        explicitSave=explicitSave || (repeated && pos->explicitSave);
+        Text spelling=full?w.spelling:Text{};
         if(pos!=words.end()){
-            if(pos==words.begin() && pos->second==w.text)return false;
+            if(pos==words.begin() && pos->word==w.text && pos->spelling==spelling &&
+               pos->confirmed==confirmed && pos->explicitSave==explicitSave)return false;
             words.erase(pos);
         }
-        words.emplace(words.begin(),code,w.text);
+        words.insert(words.begin(),Entry{Text(code),w.text,std::move(spelling),confirmed,explicitSave});
         if(words.size()>limit)words.pop_back();
         return true;
     }
-    void rank(View code,std::vector<Candidate> &rows,bool permitted) const {
-        if(!permitted)return;
+    Suggestion rank(View code,std::vector<Candidate> &rows,bool permitted,View lock={}) const {
+        if(!permitted || words.empty() || code.empty() || !lock.empty())return {};
         auto hit=find(code);
-        if(hit==words.end())return;
-        auto pos=std::find_if(rows.begin(),rows.end(),[&](const auto &w){
-            return w.used==code.size() && w.text==hit->second;
-        });
-        if(pos!=rows.end())std::rotate(rows.begin(),pos,pos+1);
+        if(hit!=words.end()){
+            auto pos=std::find_if(rows.begin(),rows.end(),[&](const auto &w){
+                return w.used==code.size() && w.text==hit->word;
+            });
+            if(pos!=rows.end()){
+                std::rotate(rows.begin(),pos,pos+1);
+                return {};
+            }
+            // Only the explicit 记词 action can add a standalone name
+            // missing from the lexicon. Ordinary taps only reorder matches.
+            if(hit->explicitSave){
+                rows.erase(std::remove_if(rows.begin(),rows.end(),[&](const auto &w){return w.text==hit->word;}),rows.end());
+                rows.insert(rows.begin(),Candidate{hit->word,hit->spelling,code.size()});
+                if(rows.size()>48)rows.resize(48);
+                return {hit->word,true};
+            }
+        }
+        if(rows.empty())return {};
+        const auto &base=rows.front();
+        const bool nine=code.front()<='9';
+        if(base.shortCode || base.used!=code.size() || base.text.size()<9 || !Decoder::han(base.text) ||
+           !aligned(base.text,base.spelling) || keys(base.spelling,nine)!=code)return {};
+        // Only matching syllable boundaries can delimit a learned word.
+        // A different internal split is shown as an alternative, never used
+        // automatically. Apply disjoint spans from right to left so offsets
+        // still refer to the original input when a replacement changes length.
+        std::vector<size_t> offsets{0};
+        for(size_t i=0;i<base.spelling.size();++i)
+            if(base.spelling[i]=='\'')offsets.push_back(i+1-offsets.size());
+        offsets.push_back(code.size());
+        struct Span {size_t first,last; const Entry *entry;};
+        std::vector<Span> changes;
+        std::vector<bool> used(base.text.size()/3);
+        for(size_t length=6;length>=2;--length)for(const auto &entry:words){
+            if(entry.word.size()!=length*3 || entry.spelling.empty() || entry.code.size()>=code.size() ||
+               (entry.code.front()<='9')!=nine)continue;
+            for(auto at=code.find(entry.code);at!=View::npos;at=code.find(entry.code,at+1)){
+                auto begin=std::lower_bound(offsets.begin(),offsets.end(),at);
+                if(begin==offsets.end() || *begin!=at)continue;
+                auto end=std::lower_bound(begin+1,offsets.end(),at+entry.code.size());
+                if(end==offsets.end() || *end!=at+entry.code.size())continue;
+                size_t a=begin-offsets.begin(),b=end-offsets.begin();
+                if(std::find(used.begin()+a,used.begin()+b,true)!=used.begin()+b)continue;
+                std::fill(used.begin()+a,used.begin()+b,true);
+                if(base.text.compare(3*a,3*(b-a),entry.word)!=0)changes.push_back({a,b,&entry});
+            }
+        }
+        if(changes.empty())return {};
+        std::sort(changes.begin(),changes.end(),[](const auto &a,const auto &b){return a.first>b.first;});
+        Candidate version=base;
+        bool confirmed=true;
+        for(const auto &change:changes){
+            const Entry &entry=*change.entry;
+            size_t first=change.first,last=change.last;
+            size_t start=offsets[first]+first,length=offsets[last]+last-1-start;
+            if(!entry.confirmed || base.spelling.compare(start,length,entry.spelling)!=0)confirmed=false;
+            version.text.replace(3*first,3*(last-first),entry.word);
+            version.spelling.replace(start,length,entry.spelling);
+        }
+        if(version.text==base.text)return {};
+        Suggestion suggestion{version.text,confirmed};
+        rows.erase(std::remove_if(rows.begin()+1,rows.end(),[&](const auto &w){return w.text==version.text;}),rows.end());
+        rows.insert(rows.begin()+(confirmed?0:1),std::move(version));
+        if(rows.size()>48)rows.resize(48);
+        return suggestion;
     }
     Text encode() const {
         Text records;
-        for(const auto &w:words)records+=w.first+"\t"+w.second+"\n";
+        for(const auto &w:words){
+            records+=w.code+"\t"+w.word;
+            if(!w.spelling.empty())records+="\t"+w.spelling+(w.explicitSave?"\t2":w.confirmed?"\t1":"\t0");
+            records+="\n";
+        }
         return records;
     }
     void restore(View data){
         clear();
-        if(data.size()>limit*44)return;
+        if(data.size()>limit*76)return;
         while(!data.empty() && words.size()<limit){
             size_t nl=data.find('\n');
             View row=data.substr(0,nl);
             data.remove_prefix(nl==View::npos?data.size():nl+1);
-            size_t tab=row.find('\t');
-            if(tab==View::npos)continue;
-            View code=row.substr(0,tab),word=row.substr(tab+1);
-            if(valid(code,word) && find(code)==words.end())words.emplace_back(code,word);
+            auto field=[&](){
+                size_t tab=row.find('\t');
+                View value=row.substr(0,tab);
+                row.remove_prefix(tab==View::npos?row.size():tab+1);
+                return value;
+            };
+            auto code=field(),word=field();
+            if(!valid(code,word) || find(code)!=words.end())continue;
+            // Old two-field records and initials still rank single words.
+            // Neither has a verified pronunciation for sentence replacement.
+            if(row.empty())words.push_back({Text(code),Text(word),{},false});
+            else {
+                View py=field();
+                if(aligned(word,py) && keys(py,code.front()<='9')==code && (row=="0" || row=="1" || row=="2"))
+                    words.push_back({Text(code),Text(word),Text(py),row!="0",row=="2"});
+            }
         }
     }
 };
@@ -185,11 +301,21 @@ inline std::vector<size_t> changedCharacters(View base,View candidate) {
 class Revision {
     Text code,lock;
     Candidate original,current;
-    std::vector<Candidate> history;
+    struct State { Candidate row; size_t focus; uint64_t fixed; };
+    std::vector<State> history;
     size_t focus=0;
+    // Protect key offsets instead of character positions: 西安 ↔ 先 can
+    // shift later characters without moving their original keystrokes.
+    uint64_t fixed=0;
     bool nine=false,alternate=false;
+    void snapshot(){
+        history.push_back({current,focus,fixed});
+        if(history.size()>16)history.erase(history.begin());
+    }
     static bool fits(View keys,View locked,const Candidate &row){
-        if(keys.empty() || row.shortCode || row.used!=keys.size() || !Decoder::han(row.text))return false;
+        if(keys.empty() || keys.size()>48 || row.shortCode || row.used!=keys.size() || !Decoder::han(row.text))return false;
+        if(row.spelling.empty() || row.spelling.front()=='\'' || row.spelling.back()=='\'' ||
+           row.spelling.find("''")!=Text::npos || row.spelling.find_first_not_of("abcdefghijklmnopqrstuvwxyz'")!=Text::npos)return false;
         if(row.text.size()/3!=1+size_t(std::count(row.spelling.begin(),row.spelling.end(),'\'')))return false;
         if(!locked.empty() && (View(row.spelling).substr(0,locked.size())!=locked ||
            (row.spelling.size()>locked.size() && row.spelling[locked.size()]!='\'')))return false;
@@ -200,6 +326,14 @@ class Revision {
         size_t pos=0;
         for(;i>0;--i)pos=current.spelling.find('\'',pos)+1;
         return pos;
+    }
+    uint64_t mask(size_t first,size_t length) const {
+        size_t begin=position(first)-first,end=first+length;
+        size_t next=end<count()?position(end)-end:code.size();
+        return (uint64_t(1)<<next)-(uint64_t(1)<<begin);
+    }
+    bool editable(size_t i) const {
+        return position(i)>=lock.size() && !(fixed&mask(i,1));
     }
     size_t start(bool pair,bool prior=false) const {
         return pair && focus && (prior || focus+1==count())?focus-1:focus;
@@ -257,10 +391,18 @@ public:
     bool begin(View input,View locked,const Candidate &row,bool fromAlternate=false){
         if(!fits(input,locked,row))return false;
         code=input;lock=locked;original=current=row;history.clear();focus=0;nine=code.front()<='9';
-        alternate=fromAlternate;
+        alternate=fromAlternate;fixed=0;
         return true;
     }
     void select(size_t i){if(i<count())focus=i;}
+    Candidate word(size_t other) const {
+        size_t first=std::min(focus,other),last=std::max(focus,other);
+        if(!active() || last>=count() || first==last || last-first>=6)return {};
+        auto from=position(first)-first;
+        auto end=last+1==count()?code.size():position(last+1)-(last+1);
+        return end-from<=24?slice(current,from,end-from):Candidate{};
+    }
+    bool canLink() const {return active() && count()>=2 && editable(focus);}
     std::vector<Text> sounds(Decoder &d) const {
         if(!active())return {};
         Text py=reading();
@@ -295,17 +437,139 @@ public:
     }
     bool replace(const Candidate &w,bool pair,bool prior=false){
         if(!allowed(w,pair,prior))return false;
-        history.push_back(current);
-        if(history.size()>16)history.erase(history.begin());
+        snapshot();
         auto at=start(pair,prior);
+        fixed|=mask(at,pair?2:1);
         current=patched(w,pair,prior);
         focus=at;
         return true;
     }
+    // The user explicitly requests these previews. Never combine changes
+    // outside matching syllable boundaries or across a previous manual edit.
+    std::vector<Candidate> linked(Decoder &d,const std::vector<Candidate> &sentences) const {
+        std::vector<Candidate> rows;
+        if(!canLink())return rows;
+        auto singles=options(d,{},false,false,sentences);
+        std::vector<size_t> repeats;
+        struct Change {size_t index; Candidate replacement;};
+        std::vector<Change> other;
+        for(size_t i=0;i<count();++i){
+            if(i==focus || !editable(i))continue;
+            auto py=position(i),end=i+1==count()?current.spelling.size():position(i+1)-1;
+            if(current.text.compare(3*i,3,selected())==0 && current.spelling.compare(py,end-py,reading())==0)
+                repeats.push_back(i);
+        }
+        for(size_t k=0;k<std::min(size_t(20),sentences.size()) && other.size()<12;++k){
+            const auto &row=sentences[k];
+            if(!fits(code,lock,row))continue;
+            for(size_t i=0;i<count() && other.size()<12;++i){
+                if(i==focus || !editable(i))continue;
+                auto py=position(i),end=i+1==count()?current.spelling.size():position(i+1)-1;
+                auto w=slice(row,py-i,end-py);
+                if(w.text.size()!=3 || current.text.compare(3*i,3,w.text)==0)continue;
+                if(std::none_of(other.begin(),other.end(),[&](const auto &v){
+                    return i==v.index && w.text==v.replacement.text;
+                }))other.push_back({i,std::move(w)});
+            }
+        }
+        auto put=[&](Candidate &v,size_t i,const Candidate &w){
+            v.text.replace(3*i,3,w.text);
+            v.spelling.replace(position(i),w.spelling.size(),w.spelling);
+        };
+        std::unordered_set<Text> seen;
+        auto add=[&](Candidate v){
+            if(rows.size()<20 && seen.insert(v.text).second)rows.push_back(std::move(v));
+        };
+        size_t tried=0;
+        for(const auto &w:singles){
+            if(w.text.size()!=3 || w.spelling.size()!=reading().size())continue;
+            Candidate base=current;
+            put(base,focus,w);
+            if(!repeats.empty()){
+                Candidate v=base;
+                for(auto i:repeats)put(v,i,w);
+                add(std::move(v));
+            }
+            if(tried++<4)for(size_t j=0;j<std::min(size_t(4),other.size());++j){
+                Candidate v=base;
+                put(v,other[j].index,other[j].replacement);
+                add(std::move(v));
+            }
+            if(rows.size()>=20 || (repeats.empty() && tried>=4))break;
+        }
+        return rows;
+    }
+    // After a manual edit, surface an exact repeat before the ordinary
+    // character grid. A different sentence may also supply one or two
+    // further edits, but never at a location already changed by the user.
+    std::vector<Candidate> followUps(const std::vector<Candidate> &sentences) const {
+        if(history.empty() || !changed())return {};
+        const auto &before=history.back().row;
+        if(before.text.size()==current.text.size() && std::equal(before.spelling.begin(),before.spelling.end(),
+           current.spelling.begin(),current.spelling.end(),[](char a,char b){return (a=='\'')==(b=='\'');})){
+            auto diff=changedCharacters(before.text,current.text);
+            if(!diff.empty() && diff.back()-diff.front()+1==diff.size() && diff.size()<=2){
+                size_t n=diff.size(),first=diff[0];
+                Text old=before.text.substr(3*first,3*n),now=current.text.substr(3*first,3*n);
+                auto py=[&](const Candidate &row,size_t i){
+                    auto end=i+n<count()?position(i+n)-1:current.spelling.size();
+                    return row.spelling.substr(position(i),end-position(i));
+                };
+                auto oldReading=py(before,first),newReading=py(current,first);
+                Candidate copy=current;
+                for(size_t i=0;i+n<=count();++i){
+                    if(!editable(i) || !editable(i+n-1) || copy.text.compare(3*i,3*n,old)!=0 ||
+                       py(current,i)!=oldReading)continue;
+                    copy.text.replace(3*i,3*n,now);
+                    copy.spelling.replace(position(i),newReading.size(),newReading);
+                    i+=n-1;
+                }
+                if(copy.text!=current.text)return {std::move(copy)};
+            }
+        }
+        std::vector<Candidate> rows;
+        for(size_t k=0;k<std::min(size_t(20),sentences.size()) && rows.size()<2;++k){
+            const auto &row=sentences[k];
+            if(!fits(code,lock,row) || row.text.size()!=current.text.size())continue;
+            auto proposal=current;
+            size_t edits=0;
+            for(size_t i=0;i<count() && edits<=2;++i){
+                if(!editable(i) || row.text.compare(3*i,3,current.text,3*i,3)==0)continue;
+                auto pos=position(i),end=i+1<count()?position(i+1)-1:current.spelling.size();
+                auto piece=slice(row,pos-i,end-pos);
+                if(piece.text.size()!=3 || piece.text==current.text.substr(3*i,3))continue;
+                proposal.text.replace(3*i,3,piece.text);
+                proposal.spelling.replace(pos,end-pos,piece.spelling);
+                ++edits;
+            }
+            if(edits && edits<=2 && (rows.empty() || rows[0].text!=proposal.text))rows.push_back(std::move(proposal));
+        }
+        return rows;
+    }
+    bool replaceLinked(const Candidate &row,bool continuation=false){
+        if((continuation?!changed():!canLink()) || !fits(code,lock,row) || row.text.size()!=current.text.size() ||
+           row.spelling.size()!=current.spelling.size())return false;
+        uint64_t changed=0;
+        size_t edits=0;
+        for(size_t i=0;i<count();++i){
+            size_t begin=position(i),end=i+1==count()?current.spelling.size():position(i+1)-1;
+            if(i && row.spelling[begin-1]!='\'')return false;
+            if(current.text.compare(3*i,3,row.text,3*i,3)==0){
+                if(current.spelling.compare(begin,end-begin,row.spelling,begin,end-begin)!=0)return false;
+                continue;
+            }
+            if(!editable(i))return false;
+            changed|=mask(i,1);++edits;
+        }
+        if(!edits || (!continuation && (edits<2 || !(changed&mask(focus,1)))))return false;
+        snapshot();current=row;fixed|=changed;
+        return true;
+    }
     void undo(){
         if(!history.empty()){
-            current=std::move(history.back());history.pop_back();
-            focus=std::min(focus,count()-1);
+            auto &last=history.back();
+            current=std::move(last.row);focus=last.focus;fixed=last.fixed;
+            history.pop_back();
         }
     }
     void promote(std::vector<Candidate> &rows) const {
