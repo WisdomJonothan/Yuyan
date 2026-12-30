@@ -16,13 +16,13 @@ using Microsoft.Win32;
 
 [assembly:AssemblyTitle("语燕拼音安装程序")]
 [assembly:AssemblyProduct("语燕拼音")]
-[assembly:AssemblyVersion("0.1.8.0")]
+[assembly:AssemblyVersion("0.1.9.0")]
 
 namespace Yuyan;
 
 internal static class Setup
 {
-    internal const string Version="0.1.8";
+    internal const string Version="0.1.9";
     private const string Uninstall=@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Yuyan";
     private const string RunPath=@"Software\Microsoft\Windows\CurrentVersion\Run";
     private static readonly string Home=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Yuyan");
@@ -235,6 +235,20 @@ internal static class Setup
         cls.InvokeMember("Save",BindingFlags.InvokeMethod,null,link,null);
         Marshal.FinalReleaseComObject(link);Marshal.FinalReleaseComObject(shell);
     }
+    // Registration can finish before the new profile is visible to TSF.
+    // A status check alone cannot recover a missed enable request.
+    internal static bool EnableProfile(Func<string,int> run, Action<int> pause)
+    {
+        for(int attempt=0;attempt<24;attempt++)
+        {
+            if(attempt==0 || attempt==4 || attempt==12)
+                run("--enable");
+            pause(250);
+            if(run("--status")==0)return true;
+        }
+        return false;
+    }
+
     internal static bool Install(bool startup,bool launch)
     {
         Stop();
@@ -242,16 +256,9 @@ internal static class Setup
         Machine(true);
         try
         {
-            RequireProfile(Current,"--enable");
-            // InstallLayoutOrTip can return before the TSF profile cache is
-            // refreshed. Poll in a fresh process before considering rollback.
-            bool enabled=false;
-            for (int attempt=0;attempt<16;attempt++)
-            {
-                Thread.Sleep(250);
-                if(Run(Path.Combine(Current,"Profile.exe"),"--status")==0){enabled=true;break;}
-            }
-            if(!enabled)throw new InvalidOperationException("语燕已注册，但 Windows 尚未启用。请确认简体中文已添加到语言列表。");
+            string helper=Path.Combine(Current,"Profile.exe");
+            if(!EnableProfile(arg=>Run(helper,arg),Thread.Sleep))
+                throw new InvalidOperationException("语燕已注册，但 Windows 尚未启用。请确认简体中文已添加到语言列表。");
             string app=Path.Combine(Current,"Yuyan.exe");
             using(var key=Registry.CurrentUser.CreateSubKey(RunPath))
             {

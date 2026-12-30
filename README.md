@@ -6,18 +6,24 @@
 
 离线拼音输入法，支持 Windows、安卓九键和 26 键，提供 iPhone 键盘扩展源码。
 
-[下载 0.1.8](https://github.com/WisdomJonothan/Yuyan/releases/tag/v0.1.8) · [上手指南](docs/quickstart.md) · [本版实测](docs/evaluation-018.md) · [隐私](docs/privacy.md) · [构建](docs/build.md)
+[下载 0.1.9](https://github.com/WisdomJonothan/Yuyan/releases/tag/v0.1.9) · [上手指南](docs/quickstart.md) · [本版实测](docs/evaluation-019.md) · [隐私](docs/privacy.md) · [构建](docs/build.md)
 
 </div>
 
-## 0.1.8 · 连打更流畅，水墨更柔和
+## 0.1.9 · 候选字更稳，丹阙更明亮
 
 | 丹阙 · 九键 | 烟汀 · 26 键 |
 | --- | --- |
-| ![哑光浅金与暗红山水](docs/palace-nine.png) | ![雾中墨松、湖面与船灯](docs/mist-letters.png) |
+| ![浅金与朱红山水](docs/palace-nine.png) | ![雾中墨松、湖面与船灯](docs/mist-letters.png) |
 | ![丹阙候选窗](docs/candidate-palace.png) | ![烟汀候选窗](docs/candidate-mist.png) |
 
-Windows 在停顿后复查候选，现在复用同一个计时器。按 60 毫秒间隔回放 36 句聊天，较慢按键的处理耗时（第 95 百分位）从 12.00 降到 5.13 毫秒。两次都直接打对 35 句。这里没有计入宿主应用和屏幕绘制，冷启动第一键仍有波动。
+Windows 候选窗首次出现时短暂淡入，继续打字直接换字。靠近屏幕底部时，补全提示往上展开。固定光标下让提示显隐 40 次，首选点击位置上下跳动从 40 次降到 0 次。另一次长短候选交替，窗口改变宽度从 40 次降到 1 次。[离屏测试方法与限制](docs/evaluation-019.md)
+
+丹阙提亮了水墨和暖红按键，保留浅金首选。电脑可继续使用个人底图，手机九键和全键采用相同配色。
+
+### 0.1.8 输入性能回顾
+
+Windows 在停顿后复查候选，复用同一个计时器。按 60 毫秒间隔回放 36 句聊天，较慢按键的处理耗时（第 95 百分位）从 12.00 降到 5.13 毫秒。两次都直接打对 35 句。这里没有计入宿主应用和屏幕绘制，冷启动第一键仍有波动。
 
 手机解码遇到词典中不存在的前缀就跳过无效查找。对新抽的 1,000 条短句和 48 条长句，两版在两种布局下共 43,810 次逐键对照，候选内容和顺序一致。每键内存分配减少，速度因场景而异。[实测与复测方法](docs/evaluation-018.md)
 
@@ -45,7 +51,7 @@ Windows 全拼输入 `xie`，看到「谢谢你」可按 Tab。相邻字母顺�
 - 安卓九键点「纠音」，26 键点「改字」。同一个字反复错，点「同改」。其他位置还要改，点「再改」。iPhone 源码提供「联改」。
 - 科技、办公、工程三个可开关的词库共 664 项。打开科技后，输入 `sdxx` 或九键 `7399` 选「深度学习」。
 
-[学习与词库](docs/screen5.png) · [改两处](docs/multiple.png) · [选中姓名](docs/remember-range.png) · [试打步骤](docs/preview.md) · [版本说明](docs/0.1.8.md)
+[学习与词库](docs/screen5.png) · [改两处](docs/multiple.png) · [选中姓名](docs/remember-range.png) · [试打步骤](docs/preview.md) · [版本说明](docs/0.1.9.md)
 
 | 安卓九键 · 星湾 | 安卓 26 键 · 云岫 |
 | --- | --- |
@@ -88,16 +94,16 @@ Windows 全拼输入 `xie`，看到「谢谢你」可按 Tab。相邻字母顺�
   <img src="docs/candidate-dark.png" alt="深色候选窗，语境选词将恢复排在首位" width="400">
 </p>
 
-## 下载 0.1.8
+## 下载 0.1.9
 
 | 平台 | 下载 | 开始使用 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [安装程序](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.8/Yuyan-0.1.8-Windows-x64-Setup.exe) | 需要简体中文语言和管理员授权。安装后按 Win + 空格选择语燕 |
-| Windows 免注册试打 | [便携包](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.8/Yuyan-0.1.8-Windows-x64-Portable.zip) | 解压运行 Yuyan.exe。仅在试打页输入，不注册系统输入法 |
-| Android 8.0+ | [签名 APK](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.8/Yuyan-0.1.8-Android.apk) | 打开引导页，在系统设置启用后选为键盘。[安卓说明](docs/android.md) |
-| iOS 15+ 开发版 | [Xcode 源码与词库](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.8/Yuyan-0.1.8-iOS-Source.zip) | 需在 Mac 上用 Xcode 构建、签名。尚无可直接安装的 IPA。[iPhone 说明](docs/ios.md) |
+| Windows 10 / 11 x64 | [安装程序](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.9/Yuyan-0.1.9-Windows-x64-Setup.exe) | 需要简体中文语言和管理员授权。安装后按 Win + 空格选择语燕 |
+| Windows 免注册试打 | [便携包](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.9/Yuyan-0.1.9-Windows-x64-Portable.zip) | 解压运行 Yuyan.exe。仅在试打页输入，不注册系统输入法 |
+| Android 8.0+ | [签名 APK](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.9/Yuyan-0.1.9-Android.apk) | 打开引导页，在系统设置启用后选为键盘。[安卓说明](docs/android.md) |
+| iOS 15+ 开发版 | [Xcode 源码与词库](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.9/Yuyan-0.1.9-iOS-Source.zip) | 需在 Mac 上用 Xcode 构建、签名。尚无可直接安装的 IPA。[iPhone 说明](docs/ios.md) |
 
-请核对 [0.1.8 校验清单](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.8/SHA256SUMS.txt)。Windows 安装程序没有 Authenticode 签名，系统可能提示未知发布者。安卓沿用 0.1.0 的包名和签名。首次试用建议保留原输入法。Windows 便携包单独保存设置，可与系统版同时运行。
+请核对 [0.1.9 校验清单](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.9/SHA256SUMS.txt)。Windows 安装程序没有 Authenticode 签名，系统可能提示未知发布者。安卓沿用 0.1.0 的包名和签名。首次试用建议保留原输入法。Windows 便携包单独保存设置，可与系统版同时运行。
 
 升级 Windows 版后，若之前打开的应用无法输入，先保存内容，再完全退出并重新打开应用。[升级说明](docs/0.1.2.md)
 

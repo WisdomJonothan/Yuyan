@@ -10,7 +10,7 @@ namespace Yuyan;
 // the decoder, its mutable candidate list or Ollama.
 internal sealed class Frame
 {
-    internal readonly bool Vertical, Composing, HasMore;
+    internal readonly bool Vertical, Composing, HasMore, MaySuggest;
     internal readonly int FontSize, Highlight, Page;
     internal readonly string Skin, Title, Tag, Hint, Toast;
     internal readonly string[] Items;
@@ -25,6 +25,8 @@ internal sealed class Frame
     internal Frame(Engine engine, Options options, Rectangle caret, string toast = "") : this(options)
     {
         Caret=caret; Toast=toast;
+        MaySuggest=!engine.Private && !engine.Editing && engine.Page==0 &&
+            ((options.Model && (options.ContextRank || options.Sentence)) || (options.Completion && options.Sentence && options.Scheme==0));
         Composing=engine.Composing; Highlight=engine.Highlight;
         HasMore=engine.HasMore; Page=engine.Page;
         Title=engine.Cursor==engine.Raw.Length ? engine.Preedit : engine.Raw.Insert(engine.Cursor,"│");
@@ -58,10 +60,10 @@ internal sealed class Frame
     }
 
     // Settings preview uses the actual renderer without touching the live engine.
-    internal Frame(Options options, string[] sample) : this(options)
+    internal Frame(Options options, string[] sample, Rectangle caret=default, string hint="") : this(options)
     {
-        Composing=HasMore=true;
-        Title="ni hao"; Tag=Hint=Toast="";
+        Composing=HasMore=MaySuggest=true;
+        Title="ni hao"; Tag=Toast=""; Hint=hint; Caret=caret;
         Items=sample;
     }
 }

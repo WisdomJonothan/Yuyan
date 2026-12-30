@@ -26,7 +26,7 @@ static YYPalette colors(NSInteger skin,UITraitCollection *traits) {
         {0x241f33,0x453a57,0x332c45,0xfff6ff,0x7950ac},
         {0xfff7e7,0xfffdf3,0xd4ede1,0x103c36,0x116354},
         {0x161936,0x273466,0x202949,0xf0efff,0xc2cbff,0x172145},
-        {0x30272a,0x4d3b3d,0x352a2e,0xf4ece2,0xd4b694,0x302527},
+        {0x30272a,0x594646,0x403536,0xfff7ed,0xdec3a3,0x302527},
         {0x0c1031,0x342b73,0x171940,0xf7f7ff,0x66f1ec,0x101739},
         {0xf5ecd3,0xfffbea,0xd4dfc4,0x193f34,0x245c46,0xfffbe8},
         {0x262729,0x3d3f3e,0x2d3031,0xf1ece2,0xd9c6a7,0x262729}
@@ -328,7 +328,7 @@ static void paintLandscape(CGContextRef ctx,CGSize size,UIImage *paper,BOOL silk
     CGFloat w=size.width,h=size.height;
     if(!paper || paper.size.width<=0 || paper.size.height<=0){
         if(silk)wash(ctx,0,h,0x645b4e,0x262729);
-        else wash(ctx,0,h,0x644549,0x30272a);
+        else wash(ctx,0,h,0x715256,0x403536);
         return;
     }
     CGFloat aspect=paper.size.width/paper.size.height;
@@ -350,7 +350,7 @@ static void paintLandscape(CGContextRef ctx,CGSize size,UIImage *paper,BOOL silk
         // Reduce the saturation of the red painting in the cached background.
         CGContextSaveGState(ctx);
         CGContextSetBlendMode(ctx,kCGBlendModeSaturation);
-        [[UIColor.whiteColor colorWithAlphaComponent:.62] setFill];
+        [[UIColor.whiteColor colorWithAlphaComponent:.28] setFill];
         CGContextFillRect(ctx,CGRectMake(0,0,w,h));
         CGContextRestoreGState(ctx);
     }
@@ -361,7 +361,8 @@ static void scene(CGContextRef ctx,CGSize size,NSInteger skin,UIImage *paper,BOO
     if(paintedSkin(skin)){
         paintLandscape(ctx,size,paper,skin==YYMist);
         if(skin==YYMist)wash(ctx,0,h,0x202224,0x262729,.23,.08);
-        else wash(ctx,0,h,0x25191d,0x302024,.36,.22);
+        // Fold the warmer exposure into the wash while keeping the candidate edge dark.
+        else wash(ctx,0,h,0x433634,0x645652,.22,.09);
     }else if(skin==YYOrbit || skin==YYBamboo){
         CGFloat s=preview?.36:1;
         CGContextSaveGState(ctx);CGContextScaleCTM(ctx,s,s);
@@ -390,9 +391,13 @@ static UIImage *capImage(YYPalette palette,NSInteger kind,BOOL solid,NSInteger s
                                                      cornerRadius:pixel?2:leaf || painted?6:9];
         unsigned color=kind==2?palette.accent:kind==1?palette.modifier:palette.key;
         CGFloat alpha=solid || kind==2?1.:painted?(kind==1?.86:.73):pixel || leaf?.76:night?.79:.69;
-        [[rgb(color) colorWithAlphaComponent:alpha] setFill];[path fill];
+        if(skin!=YYPalace){[[rgb(color) colorWithAlphaComponent:alpha] setFill];[path fill];}
         [path addClip];
-        if(pixel){
+        if(skin==YYPalace){
+            if(kind==2)wash(surface.CGContext,0,30,0xe4ccad,0xd7ba99);
+            else if(kind==1)wash(surface.CGContext,0,30,0x46393a,0x3a3031,solid?1:.835,solid?1:.878);
+            else wash(surface.CGContext,0,30,0x624e4d,0x503e3e,solid?1:.80,solid?1:.80);
+        }else if(pixel){
             YYBrush tile{surface.CGContext,30,30};
             tile.rect(0,0,30,2,kind==2?0xcafffa:0x9996ff,.68);
             tile.rect(0,27,30,3,0x0b113e,.52);
@@ -930,7 +935,7 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
             b.layer.borderWidth=selected?2:.5;
             b.layer.borderColor=[rgb(sample.accent) colorWithAlphaComponent:selected?1:.42].CGColor;
             b.accessibilityLabel=[NSString stringWithFormat:@"%@皮肤",names[i]];
-            if(i==YYPalace)b.accessibilityHint=@"灰绛山水，古铜色首选";
+            if(i==YYPalace)b.accessibilityHint=@"朱红山水，浅金色首选";
             if(i==YYMist)b.accessibilityHint=@"茶灰绢本，墨色键帽，浅米色首选";
             if(i==YYOrbit)b.accessibilityHint=@"蓝紫像素夜空，青蓝方键";
             if(i==YYBamboo)b.accessibilityHint=@"米白纸色，青竹与朱印";

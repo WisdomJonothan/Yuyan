@@ -35,7 +35,7 @@ enum Skin {
         if(this==SYSTEM)return ((config.uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES
                 ?DARK:LIGHT).colors(config);
         switch(this){
-            case PALACE:return new Colors(0xff30272a,0xe14d3b3d,0xf0352a2e,0xfff4ece2,0xffd9cdc5,
+            case PALACE:return new Colors(0xff30272a,0xe14d3b3d,0xf0352a2e,0xfffff7ed,0xffeee0d5,
                 0xf14e4040,0xffe8cdb0,0xffd4b694,0xff302527);
             case MIST:return new Colors(0xff262729,0xe13d3f3e,0xf02d3031,0xfff1ece2,0xffd1cdc5,
                 0xf1434442,0xffdfcfb7,0xffd9c6a7,0xff262729);

@@ -25,6 +25,8 @@ internal sealed class CandidateWindow : Form
     private Font textFont, smallFont, titleFont;
     private Palette palette;
     private int fontSize;
+    private readonly PopupEntrance entrance;
+    private int headerTop;
     private int D(int n) => (int)Math.Round(n * scale);
     private int Step => (fontSize-16)/3;
     private int Prefix => D(19+Step*2);
@@ -40,6 +42,7 @@ internal sealed class CandidateWindow : Form
         TopMost = true; DoubleBuffered = true;
         AccessibleName = "语燕候选";
         Cursor = Cursors.Hand;
+        entrance = new PopupEntrance(this);
     }
 
     protected override bool ShowWithoutActivation => true;
@@ -68,21 +71,36 @@ internal sealed class CandidateWindow : Form
         var caret=frame.Caret;
         if (!frame.Composing && frame.Hint == "" && frame.Toast.Length == 0) { Hide(); return; }
         var work=Screen.FromPoint(caret.Location).WorkingArea;
-        var bounds=LayoutPopup(frame,work,ScreenScale(caret.Location));
+        var dpi=ScreenScale(caret.Location);
+        bool continuing=Visible && options!=null && frame.Composing && options.Composing &&
+            frame.Skin==options.Skin && options.Vertical==frame.Vertical && scale==dpi &&
+            frame.FontSize==options.FontSize && frame.Caret==options.Caret;
+        var bounds=LayoutPopup(frame,work,dpi,continuing ? Width : 0);
         bool changed = Size!=bounds.Size || Region==null;
-        Bounds = bounds;
+        if(Bounds!=bounds) Bounds = bounds;
         if (changed)
         {
             using var path = Style.Round(new Rectangle(Point.Empty,bounds.Size),D(9));
             var old = Region; Region = new Region(path); old?.Dispose();
         }
         BackColor = palette.Surface;
-        if (!Visible) Show();
+        if (!Visible)
+        {
+            entrance.Prepare();
+            Show();
+            entrance.Start();
+        }
         Invalidate();
     }
 
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        if(!Visible)entrance?.Cancel();
+        base.OnVisibleChanged(e);
+    }
+
     // Keep measurement and hit-testing in the same monitor's physical pixels.
-    internal Rectangle LayoutPopup(Frame frame, Rectangle work, float dpi)
+    internal Rectangle LayoutPopup(Frame frame, Rectangle work, float dpi,int previousWidth=0)
     {
         options=frame;
         palette=Palette.Resolve(frame.Skin);
@@ -184,6 +202,10 @@ internal sealed class CandidateWindow : Form
         }
         if (hint.Length>0) w=Math.Max(w,Measure(hint,textFont)+D(57));
         w=Math.Min(w,available);
+        // Modest contractions between consecutive keystrokes should not
+        // resize the native window, move its arrows or rescale the paper.
+        if(list && !frame.Vertical && previousWidth>w && previousWidth<=available &&
+            previousWidth-w<=Math.Min(D(164),w*2/3))w=previousWidth;
         if(list && frame.OrderHint!="")
         {
             int span=Measure(frame.OrderHint,smallFont)+D(8);
@@ -203,7 +225,34 @@ internal sealed class CandidateWindow : Form
         var caret=frame.Caret;
         int left=Math.Max(work.Left+2,Math.Min(caret.Left,work.Right-w-2));
         int topY=caret.Bottom+D(5);
-        if (topY+h>work.Bottom) topY=caret.Top-h-D(5);
+        // A Tab suggestion can appear after a pause. Reserve its footprint
+        // only for choosing an anchor, never an invisible clickable row.
+        int footprint=h;
+        if(list && frame.MaySuggest && hint.Length==0 && frame.Items.Length!=0)footprint+=row+margin;
+        headerTop=0;
+        if(topY+h>work.Bottom || (topY+footprint>work.Bottom && caret.Top-D(5)-footprint>=work.Top))
+        {
+            topY=caret.Top-h-D(5);
+            // Expand away from the caret. The candidate, preedit and buttons
+            // retain their screen coordinates when the suggestion comes in.
+            if(list && hint.Length!=0)
+            {
+                headerTop=row+margin;
+                for(int i=0;i<cells.Count;i++)
+                {
+                    var cell=cells[i];
+                    cell.Area.Y=cell.Index==-1 ? margin : cell.Area.Y+headerTop;
+                    cells[i]=cell;
+                }
+                if(!orderSwitch.IsEmpty)orderSwitch.Offset(0,headerTop);
+                for(int i=0;i<syllables.Count;i++)
+                {
+                    var box=syllables[i];
+                    box.Offset(0,headerTop);
+                    syllables[i]=box;
+                }
+            }
+        }
         int topBound=Math.Max(work.Top,Math.Min(topY,work.Bottom-h));
         return new Rectangle(left,topBound,w,h);
     }
@@ -230,7 +279,7 @@ internal sealed class CandidateWindow : Form
 
     private void Chevron(Graphics g, int x, bool next, bool enabled)
     {
-        int y=header/2, d=D(3)*(next ? 1 : -1);
+        int y=headerTop+header/2, d=D(3)*(next ? 1 : -1);
         using var pen=new Pen(enabled ? palette.Subtle : palette.Edge,1.25f*scale)
             { StartCap=LineCap.Round,EndCap=LineCap.Round,LineJoin=LineJoin.Round };
         g.DrawLines(pen,new Point[]{new(x-d/2,y-D(3)),new(x+d/2,y),new(x-d/2,y+D(3))});
@@ -251,18 +300,18 @@ internal sealed class CandidateWindow : Form
             area.Inflate(0,-D(2));
             Style.Fill(g,area,D(4),palette.Hover);
         }
-        var rect=new Rectangle(left,0,Math.Max(1,right-left),header);
+        var rect=new Rectangle(left,headerTop,Math.Max(1,right-left),header);
         TextRenderer.DrawText(g,title,titleFont,rect,palette.Ink,Style.Format);
         if (tag.Length!=0)
         {
             if (tag=="语境")
             {
-                int x=right+D(6), y=header/2, r=D(5), inset=D(2);
+                int x=right+D(6), y=headerTop+header/2, r=D(5), inset=D(2);
                 using var sparkle=new SolidBrush(palette.Accent);
                 g.FillPolygon(sparkle,new Point[]{new(x,y-r),new(x+inset,y-inset),new(x+r,y),
                     new(x+inset,y+inset),new(x,y+r),new(x-inset,y+inset),new(x-r,y),new(x-inset,y-inset)});
             }
-            TextRenderer.DrawText(g,tag,smallFont,new Rectangle(right,0,tagWidth-D(3),header),
+            TextRenderer.DrawText(g,tag,smallFont,new Rectangle(right,headerTop,tagWidth-D(3),header),
                 palette.Accent,Style.Format|TextFormatFlags.Right);
         }
         if (controls==0) return;
@@ -276,7 +325,7 @@ internal sealed class CandidateWindow : Form
         Chevron(g,Width-D(49),false,options.Page>0);
         Chevron(g,Width-D(15),true,options.HasMore);
         TextRenderer.DrawText(g,(options.Page+1).ToString(),smallFont,
-            new Rectangle(Width-D(42),0,D(20),header),palette.Subtle,Center);
+            new Rectangle(Width-D(42),headerTop,D(20),header),palette.Subtle,Center);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -320,7 +369,7 @@ internal sealed class CandidateWindow : Form
                 Scenery.Draw(brush,new Rectangle(Point.Empty,illustration.Size),palette,lower:lower);
                 painted=palette;bottom=lower;
             }
-            g.DrawImageUnscaled(ornament,illustration.Location);
+            g.DrawImageUnscaled(ornament,illustration.X,illustration.Y+headerTop);
         }
         if (options.Composing) Heading(g);
         foreach (var cell in cells)
@@ -336,7 +385,8 @@ internal sealed class CandidateWindow : Form
                 if (options.Composing)
                 {
                     using var rule=new Pen(palette.Edge);
-                    g.DrawLine(rule,D(11),r.Top-D(2),Width-D(11),r.Top-D(2));
+                    int line=headerTop==0 ? r.Top-D(2) : r.Bottom+D(2);
+                    g.DrawLine(rule,D(11),line,Width-D(11),line);
                 }
                 var key=new Rectangle(r.X+D(6),r.Y+(r.Height-D(19))/2,D(30),D(19));
                 Style.Fill(g,key,D(4),palette.Surface,palette.Edge);
@@ -393,6 +443,7 @@ internal sealed class CandidateWindow : Form
     {
         if (disposing)
         {
+            entrance?.Dispose();
             textFont?.Dispose(); titleFont?.Dispose(); smallFont?.Dispose();
             ornament?.Dispose(); wallpaper?.Dispose();
         }

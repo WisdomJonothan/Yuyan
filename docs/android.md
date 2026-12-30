@@ -6,7 +6,7 @@
 
 支持 Android 8.0 及以上。使用普通安卓系统输入法接口，键盘和词库随安装包提供，无需登录、下载模型或开启联网权限。
 
-[下载 0.1.8 签名 APK](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.8/Yuyan-0.1.8-Android.apk)。沿用 0.1.0 包名和签名。若曾自行构建「语燕试用版」，两者各自保存设置。
+[下载 0.1.9 签名 APK](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.9/Yuyan-0.1.9-Android.apk)。沿用 0.1.0 包名和签名。若曾自行构建「语燕试用版」，两者各自保存设置。
 
 ## 让常用人名在句子里出现
 

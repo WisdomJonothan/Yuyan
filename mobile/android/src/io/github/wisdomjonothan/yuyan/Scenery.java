@@ -46,10 +46,14 @@ final class Scenery extends Drawable {
         int visible=Math.max(1,Math.round((float)w*height/width));
         Paint paint=new Paint(Paint.FILTER_BITMAP_FLAG);
         // Desaturate the bundled painting once when building the cached layer.
-        // Leave a trace of warm pigment on the sun and clouds.
+        // Keep warm pigment in the midtones while protecting the highlights.
         if(skin==Skin.PALACE){
             ColorMatrix ink=new ColorMatrix();
-            ink.setSaturation(.38f);
+            ink.setSaturation(.68f);
+            ColorMatrix daylight=new ColorMatrix(new float[]{
+                .965f,0,0,0,13, 0,.96f,0,0,12, 0,0,.95f,0,11, 0,0,0,1,0
+            });
+            ink.postConcat(daylight);
             paint.setColorFilter(new ColorMatrixColorFilter(ink));
         }
         if(visible<h){
@@ -67,7 +71,7 @@ final class Scenery extends Drawable {
         }
         // Keep the transparent candidate rows legible above the pale mist.
         if(skin==Skin.MIST)fade(0,height*.34f,0x88191b1d,0x701c1e20,0x821d1f20,0x13262829);
-        else fade(0,height*.34f,0xb123191d,0xa0211718,0xad261b1f,0x3023181b);
+        else fade(0,height*.34f,0x9d371f1d,0x902e1918,0x9e351e1b,0x1e392521);
         c.drawRect(0,0,width,height,p);
     }
     private void solid(int color){

@@ -377,9 +377,9 @@ public class YuyanIME extends InputMethodService {
                 }else if(surface!=normal){top=base=surface;}
                 if(skin==Skin.PALACE){
                     edge=0x49d6b894;
-                    if(surface==actionKey){top=0xffd9be9f;base=0xffceb08d;edge=0x80e5cdb0;}
-                    else if(surface==normal){top=0xb8544142;base=0xc7413236;}
-                    else if(surface==aux){top=0xd8382c2f;base=0xe32f2629;}
+                    if(surface==actionKey){top=0xffe4ccad;base=0xffd7ba99;edge=0x80e5cdb0;}
+                    else if(surface==normal){top=0xb7794540;base=0xc95d3938;}
+                    else if(surface==aux){top=0xcf583736;base=0xdc422e2e;}
                 }else if(skin==Skin.MIST){
                     edge=0x39ded8c9;
                     if(surface==actionKey){top=0xffdfceb4;base=0xffd3be9d;edge=0x80e8dcc9;}

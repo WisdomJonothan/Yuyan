@@ -80,7 +80,7 @@
         test]]];
     [body addArrangedSubview:[self card:@[
         [self line:@"使用技巧" style:UIFontTextStyleHeadline shade:UIColor.labelColor],
-        [self line:@"• 九键输入 92626，点 zao 或 wan 在「早安」和「晚安」间选。可接着点下一个音节，点 ↶ 撤回一步。\n• 26 键输入 xian，依次点 xi 和 an 选「西安」。点 ⌄ 展开候选，点 × 清空拼音。\n• 打错中间一个键时，左右滑空格移动拼音光标，删除后重新输入。没有拼音时可移动正文光标。\n• 打开键盘「设置」，点选「烟汀」的茶灰绢本、「丹阙」的灰绛山水、「星轨」的像素夜空或「竹笺」的水墨青竹。也可以调整键盘高度和关闭联想。" style:UIFontTextStyleBody shade:UIColor.labelColor]]]];
+        [self line:@"• 九键输入 92626，点 zao 或 wan 在「早安」和「晚安」间选。可接着点下一个音节，点 ↶ 撤回一步。\n• 26 键输入 xian，依次点 xi 和 an 选「西安」。点 ⌄ 展开候选，点 × 清空拼音。\n• 打错中间一个键时，左右滑空格移动拼音光标，删除后重新输入。没有拼音时可移动正文光标。\n• 打开键盘「设置」，点选「烟汀」的茶灰绢本、「丹阙」的朱红山水、「星轨」的像素夜空或「竹笺」的水墨青竹。也可以调整键盘高度和关闭联想。" style:UIFontTextStyleBody shade:UIColor.labelColor]]]];
     [body addArrangedSubview:[self card:@[
         [self line:@"聊天少按几次" style:UIFontTextStyleHeadline shade:UIColor.labelColor],
         [self line:@"试试输入 srkl 或九键 7755，找「生日快乐」。也可以打第一个字的全拼，再打其余字的首字母。拼音栏最多显示两条带「续」的短句，点选才会输入。隐私模式下不显示，也可以在键盘设置里关闭「短句」。" style:UIFontTextStyleBody shade:UIColor.labelColor]]]];

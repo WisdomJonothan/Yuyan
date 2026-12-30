@@ -53,11 +53,11 @@ internal static class PalaceArtwork
                     // the cached drawing surface, never to the user's file.
                     using var tint=new ImageAttributes();
                     tint.SetColorMatrix(new ColorMatrix(new[]{
-                        new[]{.515f,.125f,.120f,0f,0f},
-                        new[]{.265f,.645f,.255f,0f,0f},
-                        new[]{.050f,.050f,.415f,0f,0f},
+                        new[]{.721f,.080f,.079f,0f,0f},
+                        new[]{.178f,.811f,.171f,0f,0f},
+                        new[]{.030f,.029f,.644f,0f,0f},
                         new[]{0f,0f,0f,1f,0f},
-                        new[]{.062f,.051f,.047f,0f,1f}
+                        new[]{.055f,.046f,.044f,0f,1f}
                     }));
                     g.DrawImage(source,bounds,0,0,source.Width,source.Height,GraphicsUnit.Pixel,tint);
                 }
@@ -111,8 +111,8 @@ internal static class PalaceArtwork
         if(!dim)return;
         g.CompositingMode=CompositingMode.SourceOver;
         using var shade=new LinearGradientBrush(new Point(0,-1),new Point(0,h+1),
-            lake ? Color.FromArgb(119,26,28,29) : Color.FromArgb(150,37,23,24),
-            lake ? Color.FromArgb(142,23,24,25) : Color.FromArgb(183,33,23,24));
+            lake ? Color.FromArgb(119,26,28,29) : Color.FromArgb(130,58,24,23),
+            lake ? Color.FromArgb(142,23,24,25) : Color.FromArgb(157,46,23,23));
         g.FillRectangle(shade,0,0,w,h);
     }
 }

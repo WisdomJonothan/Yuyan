@@ -50,7 +50,7 @@ internal static class Checks
             var picture=PalaceArtwork.Get();
             Check(picture?.Width==80,"private image precedence");
             var sampleColor=picture.GetPixel(16,12);
-            Check(sampleColor.G>sampleColor.R+35 && sampleColor.G<155,"muted personal background");
+            Check(sampleColor.G>sampleColor.R+35 && sampleColor.G<162,"muted personal background");
             Check(ReferenceEquals(lake,PalaceArtwork.Get(true)),"personal painting does not replace lake");
             File.WriteAllBytes(path,new byte[]{255,216,0,0,0,0});
             Check(ReferenceEquals(picture,PalaceArtwork.Get()),"same theme reuses the unlocked image");
@@ -99,6 +99,26 @@ internal static class Checks
         var invalid=new Options { CandidateSkin="unknown",CandidateSize=100 };
         Check(invalid.CandidateSkin=="system" && invalid.CandidateSize==16,"appearance fallback");
         using var popup = new CandidateWindow();
+        var work=new Rectangle(0,0,2560,1528);
+        var cursor=new Rectangle(80,1383,1,18);
+        var opt=new Options{CandidateSkin="palace"};
+        string[] words={"你","呢","拟","泥","尼"};
+        var before=new Frame(opt,words,cursor);
+        var after=new Frame(opt,words,cursor,"你到家了吗");
+        var basic=popup.LayoutPopup(before,work,1.5f);
+        var suggested=popup.LayoutPopup(after,work,1.5f);
+        Check(basic.Bottom==cursor.Top-8 && suggested.Bottom==basic.Bottom &&
+              suggested.Height>basic.Height,"expand away from caret without a gap");
+        Check(popup.Hit(new Point(18,16))==-1 && popup.Hit(new Point(18,basic.Y-suggested.Y+56))==0 &&
+              popup.Hit(new Point(suggested.Width-18,basic.Y-suggested.Y+18))==-3,"click targets above caret");
+        var retained=popup.LayoutPopup(before,work,1.5f,basic.Width+120);
+        Check(retained.Width==basic.Width+120 && popup.Hit(new Point(retained.Width-18,56))==-99,
+              "no stale items in retained space");
+        Check(popup.LayoutPopup(before,work,1.5f,basic.Width+350)==basic &&
+              popup.LayoutPopup(before,work,1.5f)==basic,"big width change or fresh entry");
+        Check(PopupEntrance.Alpha(0)>.7 && PopupEntrance.Alpha(0)<PopupEntrance.Alpha(41) &&
+              PopupEntrance.Alpha(41)<1 && PopupEntrance.Alpha(83)==1 && PopupEntrance.Alpha(200)==1,
+              "short monotone entrance with no overshoot");
         var desktop=new Rectangle(-1920,-200,1920,1080);
         var edge=new Rectangle(-8,848,1,22);
         int tests=0;
@@ -140,7 +160,7 @@ internal static class Checks
             {
                 engine.SetCode("xie");
                 var hint=popup.LayoutPopup(new Frame(engine,options,edge),desktop,scale);
-                Check(desktop.Contains(hint) && popup.Hit(new Point(x,hint.Height-x))==-1,
+                Check(desktop.Contains(hint) && popup.Hit(new Point(x,x))==-1,
                     "offline Tab row is clickable");
             }
             tests++;
