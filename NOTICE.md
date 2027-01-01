@@ -69,3 +69,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ## 0.1.8 外观素材
 
 公开版 assets/palace.jpg 和 assets/mist.jpg 为语燕使用 OpenAI 内置图像生成工具创作的红金水墨与暮色湖景。星轨和竹笺在各端用绘图代码实现，像素燕子为项目原创图形。安装包未包含第三方游戏角色、截图或用户的本地壁纸。
+
+## 首字母、成语与语音
+
+- data/initials.tsv 与 data/idioms.tsv 由语燕项目整理，拼音标注取自上文雾凇拼音的单字和基础词表。生成脚本为 scripts/initials.py 与 scripts/idioms.py，沿用 GPL-3.0。
+- Windows 语音功能可按用户选择另行获取 [Vosk API](https://github.com/alphacep/vosk-api) 0.3.45 和 [vosk-model-small-cn-0.22](https://alphacephei.com/vosk/models)（Apache-2.0），以及 [NAudio](https://github.com/naudio/NAudio) 1.10.0（MIT）。可选组件从上游下载，未包含在应用安装包内，原组件及依赖的版权和许可归各自作者。
