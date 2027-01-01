@@ -13,7 +13,7 @@ cli.add_argument("--mobile",action="store_true",help="Verify just the two Androi
 options=cli.parse_args()
 preview=options.preview
 if preview and options.mobile:cli.error("Choose preview or mobile release")
-mobile="Yuyan-0.1.14-"
+mobile="Yuyan-0.1.15-"
 files=[artifacts/("Yuyan-0.1.13-"+n) for n in ("Windows-x64-Setup.exe","Windows-x64-Portable.zip")]
 files.append(artifacts/("Yuyan-Android-Preview.apk" if preview else mobile+"Android.apk"))
 files.append(artifacts/(mobile+"iOS-Source.zip"))

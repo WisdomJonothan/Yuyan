@@ -658,7 +658,8 @@ public class YuyanIME extends InputMethodService {
         String draft="",hint="",partial="";
         TextView display,note;
         long started;
-        boolean listening,editingVoice,finishing;
+        boolean listening,editingVoice,finishing,extended,confirmRule;
+        VoiceLexicon.Rule suggestion;
         int generation;
         VoiceDraft(VoiceInput input){this.input=input;}
         boolean current(){
@@ -669,7 +670,7 @@ public class YuyanIME extends InputMethodService {
         void close(){
             generation++;
             handler.removeCallbacks(tick);
-            history.clear();draft=partial=hint="";
+            history.clear();draft=partial=hint="";suggestion=null;
             if(display!=null)display.setText("");
             if(note!=null)note.setText("");
             input.close();
@@ -677,15 +678,17 @@ public class YuyanIME extends InputMethodService {
         void advance(){
             if(!current()||!listening||finishing)return;
             long elapsed=(SystemClock.elapsedRealtime()-started)/1000;
-            if(elapsed>=30){stop();return;}
-            hint=(editingVoice?"请说修改指令":"正在听写")+"   "+elapsed+" / 30 秒";
+            int limit=extended?120:30;
+            if(elapsed>=limit){stop();return;}
+            hint=(editingVoice?"请说修改指令":extended?"连续听写中":"正在听写")+"   "+elapsed+" / "+limit+" 秒";
             if(note!=null)note.setText(hint);
             handler.postDelayed(tick,500);
         }
         void listen(boolean edit){
             if(!current()||listening||!voiceAllowed()||edit&&draft.isEmpty())return;
             int id=++generation;
-            editingVoice=edit;listening=true;finishing=false;started=0;
+            editingVoice=edit;listening=true;finishing=false;started=0;extended=false;
+            suggestion=null;confirmRule=false;
             hint="正在准备本机模型…";partial="";
             refresh();
             input.start(new VoiceInput.Listener(){
@@ -723,15 +726,34 @@ public class YuyanIME extends InputMethodService {
                 if(result==null)hint="未改动 · 听到「"+heard+"」";
                 else if(result.length()>2000)hint="草稿已满，保留原文";
                 else if(result.isEmpty())hint="未清空整段，请手动清空";
-                else{change(result);hint="已按指令修改，可撤销";}
+                else{
+                    suggestion=VoiceLexicon.suggestion(draft,result);
+                    change(result);hint="已按指令修改，可撤销";
+                }
             }else{
                 String prefix=draft.isEmpty()?"":draft+"\n";
-                String cleaned=VoiceText.dictate(heard);
+                StringBuilder segments=new StringBuilder();
+                VoiceLexicon terms=new VoiceLexicon(prefs);
+                boolean replaced=false;
+                for(String line:heard.split("\n")){
+                    String text=VoiceText.dictate(line);
+                    if(!terms.entries.isEmpty()&&text.equals(VoiceText.clean(line))){
+                        String corrected=terms.apply(text);
+                        if(!text.equals(corrected))replaced=true;
+                        text=corrected;
+                    }
+                    if(!text.isEmpty()){
+                        if(segments.length()>0)segments.append('\n');
+                        segments.append(text);
+                    }
+                }
+                String cleaned=segments.toString();
                 if(prefix.length()+Math.max(heard.length(),cleaned.length())>2000)hint="草稿最多 2000 字，请先上屏";
                 else{
                     change(prefix+heard);
                     if(!cleaned.isEmpty())change(prefix+cleaned);
-                    hint=cleaned.equals(heard)?"请核对姓名、时间和数字":"已整理，撤销可看原话";
+                    hint=replaced?"已按语音词典替换，撤销可看原话":
+                        cleaned.equals(heard)?"请核对姓名、时间和数字":"已整理，撤销可看原话";
                 }
             }
             refresh();
@@ -753,9 +775,12 @@ public class YuyanIME extends InputMethodService {
             LinearLayout title=row(strip,h);
             TextView name=button("离线语音",15,accent,bg,()->{});name.setClickable(false);
             name.setTypeface(Typeface.DEFAULT_BOLD);
-            title.addView(name,new LinearLayout.LayoutParams(0,-1,2));
+            title.addView(name,new LinearLayout.LayoutParams(0,-1,suggestion==null?2:1));
+            if(suggestion!=null)command(title,confirmRule?"取消保存":"记住改法",mint,()->{
+                confirmRule=!confirmRule;refresh();
+            });
             command(title,draft.isEmpty()?"返回键盘":"放弃草稿",bg,()->{discardVoice();refresh();});
-            note=button(hint,15,ink,mint,()->{});note.setClickable(false);
+            note=button(confirmRule?"仅保存下方改法，所有新听写生效":hint,15,ink,mint,()->{});note.setClickable(false);
             note.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             strip.addView(note,new LinearLayout.LayoutParams(-1,dp(rowHeight)));
         }
@@ -763,7 +788,7 @@ public class YuyanIME extends InputMethodService {
             if(display==null)return;
             String text=draft;
             if(!partial.isEmpty())text+=(text.isEmpty()?"":"\n")+(editingVoice?"指令 · ":"")+partial;
-            display.setText(text);
+            display.setText(confirmRule?suggestion.label():text);
             display.setHint("试试说「通知小明，小是黄晓明的晓」");
             if(listening)display.post(()->{
                 if(voice==this && display.getLayout()!=null)
@@ -780,9 +805,27 @@ public class YuyanIME extends InputMethodService {
             body.addView(display,new LinearLayout.LayoutParams(-1,dp(keyHeight*2)));
             showDraft();
             LinearLayout tools=row(body,keyHeight),actions=row(body,keyHeight);
+            if(confirmRule){
+                TextView tip=key(tools,"可在语燕应用的个人语音词典添加同句条件",1,14,bg,()->{});
+                tip.setClickable(false);
+                command(actions,"返回草稿",aux,()->{confirmRule=false;refresh();});
+                command(actions,"确认保存",actionKey,()->{
+                    String message=new VoiceLexicon(prefs).save(null,suggestion);
+                    hint=message==null?"已保存在本机，下次听写生效":message;
+                    confirmRule=false;suggestion=null;refresh();
+                });
+                return;
+            }
             if(listening){
-                String help=editingVoice?"例如「把三点改成四点」":"全程在本机识别 · 核对后再上屏";
-                TextView prompt=key(tools,help,1,14,bg,()->{});prompt.setClickable(false);
+                if(!editingVoice&&!extended&&started!=0&&!finishing){
+                    TextView tip=key(tools,"长段口述 · 最长 2 分钟",2,14,bg,()->{});tip.setClickable(false);
+                    command(tools,"连续听写",mint,()->{
+                        extended=true;input.extend();handler.removeCallbacks(tick);advance();refresh();
+                    });
+                }else{
+                    String help=editingVoice?"例如「把三点改成四点」":extended?"按停顿分段 · 结束后可修改":"全程在本机识别 · 核对后再上屏";
+                    TextView prompt=key(tools,help,1,14,bg,()->{});prompt.setClickable(false);
+                }
                 command(actions,"取消本段",aux,this::cancel);
                 if(started!=0&&!finishing){
                     command(actions,editingVoice?"结束指令":"结束听写",actionKey,this::stop);
@@ -790,11 +833,11 @@ public class YuyanIME extends InputMethodService {
                 return;
             }
             if(!history.isEmpty())command(tools,"撤销",aux,()->{
-                draft=history.removeLast();hint="已撤销";refresh();
+                suggestion=null;draft=history.removeLast();hint="已撤销";refresh();
             });
             if(!draft.isEmpty()){
                 command(tools,"说修改指令",mint,()->listen(true));
-                command(tools,"清空",aux,()->{change("");hint="已清空，可撤销";refresh();});
+                command(tools,"清空",aux,()->{suggestion=null;change("");hint="已清空，可撤销";refresh();});
             }
             command(actions,draft.isEmpty()?"开始听写":"继续听写",draft.isEmpty()?actionKey:normal,()->listen(false));
             if(!draft.isEmpty())command(actions,"上屏",actionKey,this::submit);
@@ -936,12 +979,18 @@ public class YuyanIME extends InputMethodService {
         int available=dp(width-99-Math.max(80,Math.min(155,28+code.length()*9)));
         int version=stripVersion;
         List<String> offers=continuation?Collections.singletonList(tail):chat.suggest(code,first,model);
+        ChatPhrases.Mistap fix=nine && offers.isEmpty()?chat.mistap(code,model):null;
+        if(fix!=null){
+            for(Decoder.Word w:choices)if(w.text.equals(fix.text) ||
+                    terms!=null && termMask!=0 && terms.lexical(code,w,termMask))return;
+            offers=Collections.singletonList(fix.text);
+        }
         // The raw spelling remains scrollable. Give a long completion enough
         // space to be checked without hiding correction or cancel.
         if((continuation||code.length()>=10) && offers.size()==1)available=dp(width-99-80);
         if(strip.getWidth()>0)available=Math.min(available,strip.getWidth()-dp(99+80));
         for(String phrase:offers){
-            TextView hint=button("续 "+phrase,14,ink,mint,()->{
+            TextView hint=button((fix==null?"续 ":"纠 ")+phrase,14,ink,mint,()->{
                 if(version!=stripVersion || !ordinaryText() || code.isEmpty()
                         || (continuation?!canContinue():!prefs.getBoolean("chatHints",true))
                         || !commit(phrase))return;
@@ -954,10 +1003,24 @@ public class YuyanIME extends InputMethodService {
             }
             if(space>available)break;
             available-=space;
-            hint.setContentDescription((continuation?"续写 ":"补全为 ")+phrase);
+            if(fix!=null)hint.setContentDescription("九键纠错，第"+(fix.index+1)+"键 "+
+                    code.charAt(fix.index)+" 改为 "+fix.keys.charAt(fix.index)+"，点按输入 "+phrase);
+            else hint.setContentDescription((continuation?"续写 ":"补全为 ")+phrase);
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(space-dp(4),-1);
             lp.setMargins(dp(4),dp(2),0,dp(2));pre.addView(hint,lp);
         }
+    }
+    // Keep these offers outside choices so neither space, punctuation, pinning
+    // nor automatic learning can ever select the Latin spelling.
+    private void mixedChip(LinearLayout candidates,String offer){
+        if(offer==null)return;
+        for(Decoder.Word word:choices)if(word.text.equals(offer))return;
+        int version=stripVersion;
+        TextView view=chip(candidates,offer,false,18,()->{
+            if(version!=stripVersion || nine || !ordinaryText() || !commit(offer))return;
+            clearRepairs();consumePrefix(code.length());drawStrip();
+        });
+        view.setContentDescription("中英混输 "+offer);
     }
     private void drawStrip(){
         if(strip==null)return;
@@ -985,8 +1048,12 @@ public class YuyanIME extends InputMethodService {
             for(String item:items)key(shortcuts,item,1,16,bg,()->literal(item));
         }
         if(!code.isEmpty()){
+            String mixed=null;
             if(model!=null){
                 if(code.length()==1)model.setHour(Calendar.getInstance().get(Calendar.HOUR_OF_DAY));
+                if(!nine && !expanded && caret==code.length() && repairs==null && revised==null &&
+                        correction==null && filter.isEmpty() && ordinaryText())
+                    mixed=MixedLatin.suggest(model,code);
                 lookup();
             }
             String pinned=incognito||secret||correction!=null||revised!=null?"":pins.getString(pinKey(),"");
@@ -1084,8 +1151,10 @@ public class YuyanIME extends InputMethodService {
                 return;
             }
             if(choices.isEmpty())chip(candidates,failed?"词库不可用":model==null?"载入中…":"原文 "+code,false,16,()->commitLiteral());
+            if(choices.isEmpty())mixedChip(candidates,mixed);
             for(int i=0;i<Math.min(choices.size(),20);i++){
                 Decoder.Word w=choices.get(i);enablePin(chip(candidates,w.text,i==0,20,()->choose(w,true)),w);
+                if(i==0)mixedChip(candidates,mixed);
             }
             if(!nine)chip(candidates,code,false,16,this::commitLiteral);
             TextView more=button(expanded?"⌃":"⌄",23,accent,bg,()->{if(!choices.isEmpty()){repairs=null;expanded=!expanded;refresh();}});

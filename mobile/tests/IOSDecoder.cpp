@@ -272,6 +272,55 @@ static void checkLearning(){
     m.clear();check(m.encode().empty(),"forget durable words");
     m.restore("mail\tprivate\nzz\t123\n");check(m.size()==0,"reject invalid stored rows");
 }
+static void checkLearnTwice(Decoder &decoder){
+    for(bool nine:{false,true}){
+        auto keys=[&](Text letters){return nine?Decoder::digits(letters):letters;};
+        auto code=keys("huifu"),other=keys("liming");
+        Candidate reply{"回复","hui'fu",5},restore{"恢复","hui'fu",5},name{"李明","li'ming",6};
+        WordMemory m;
+        check(!m.learnTwice() && m.record(code,reply,true),"one selection by default");
+        m.setLearnTwice(true);
+        Text existing=m.encode();
+        decoder.remember(code,restore.text);
+        check(!m.record(code,restore,true) && m.encode()==existing && decoder.manuallyChosen(code,restore.text),
+              "first pick keeps durable preference and permits temporary memory");
+        decoder.forgetChoice(code);
+        std::vector<Candidate> choices{reply,restore};
+        m.rank(code,choices,true);
+        check(choices.front().text==reply.text,"pending pick does not affect durable ranking");
+        check(!m.record(code,reply,true) && !m.record(code,restore,true),"switching words restarts count");
+        check(!m.record(other,name,true) && m.record(code,restore,true),"interleaved codes are independent");
+        check(m.size()==1 && m.at(0).confirmed && m.at(0).word==restore.text &&
+              m.encode().find(other)==Text::npos,"pair saves and confirms only the matching code");
+        check(m.record(other,name,true) && m.size()==2,"interleaved first selection retained");
+        check(!m.record(code,reply,true) && m.record(code,restore,true,true) && m.at(0).explicitSave,
+              "manual save immediately succeeds");
+        check(!m.record(code,reply,true) && m.remove(0) && !m.record(code,reply,true),
+              "explicit save and removal discard that pending code");
+        m.discardPending(code);
+        check(!m.record(code,reply,true),"ineligible tap cancels prior tap");
+        m.clearPending();
+        check(!m.record(code,reply,true),"settings clear pending picks");
+        auto saved=m.encode();m.restore(saved);
+        check(!m.record(code,reply,true) && m.encode()==saved,"field changes keep only saved entries");
+        check(!m.record(code,reply,false) && !m.record(code,reply,true),"privacy clears pending picks");
+        m.setLearnTwice(false);m.setLearnTwice(true);
+        check(!m.record(code,reply,true),"toggle clears pending picks");
+        m.clear();
+        check(!m.record(code,reply,true) && m.encode().empty(),"clear resets both stores");
+        Candidate abbreviated{"恢复","hui'fu",2,0,true};
+        check(!m.record(keys("hf"),abbreviated,true) && m.record(keys("hf"),abbreviated,true) &&
+              !m.at(0).confirmed && m.at(0).spelling.empty(),"initials never confirm a sentence reading");
+    }
+    WordMemory bounded;
+    bounded.setLearnTwice(true);
+    for(int i=0;i<33;i++){
+        Text code=Text(1,char('a'+i/26))+char('a'+i%26);
+        check(!bounded.record(code,{"示例",code.substr(0,1)+"'"+code.back(),2},true),"queue first pick");
+    }
+    check(bounded.record("ab",{"示例","a'b",2},true) &&
+          !bounded.record("aa",{"示例","a'a",2},true),"evict only the oldest of 33 picks");
+}
 static void checkEmbeddedWords(){
     for(bool nine:{false,true}){
         auto keys=[&](Text letters){return nine?Decoder::digits(letters):letters;};
@@ -797,7 +846,7 @@ int main(int argc,char **argv) {
     catch(const std::runtime_error &){invalid=true;}
     check(invalid,"reject a table of the wrong kind");
     checkIdioms(d,load(dir+"idioms.tsv"));checkChat(load(dir+"chat.tsv"));
-    checkTerms(d,load(dir+"terms.tsv"));checkLearning();checkRevisions(d);
+    checkTerms(d,load(dir+"terms.tsv"));checkLearning();checkLearnTwice(d);checkRevisions(d);
     Chat chat;chat.load(load(dir+"chat.tsv"));
     for(bool nine:{false,true}){
         Text py="wanshangyiqichif";

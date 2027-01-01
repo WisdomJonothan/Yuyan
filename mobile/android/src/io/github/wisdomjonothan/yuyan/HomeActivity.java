@@ -191,7 +191,8 @@ public final class HomeActivity extends Activity {
             LinearLayout speech=card("离线语音草稿");
             voiceStatus=text(speech,"",15,TEAL,true,8);
             text(speech,"九键、26 键都可以在中文键盘点「听写」开始录音，再点「结束听写」。可以接着点「说修改指令」，说「小是黄晓明的晓」。核对后点「上屏」。",14,INK,false,8);
-            text(speech,"首次听写需解压约 69 MB。每段最多 30 秒，不保存录音。切换输入框会清空草稿，隐私模式和敏感输入框不显示听写。",14,QUIET,false,6);
+            text(speech,"首次听写需解压约 69 MB。默认录 30 秒，听写时点「连续听写」可延长到 2 分钟。切换输入框会清空草稿，隐私模式和敏感输入框不显示听写。",14,QUIET,false,6);
+            button(speech,"个人语音词典",false,()->new VoiceTermsDialog(this,prefs).show());
             button(speech,"麦克风权限",false,()->{
                 if(VoiceInput.granted(this))notifyUser("已经允许麦克风，点键盘上的「听写」才会录音");
                 else VoiceInput.request(this);

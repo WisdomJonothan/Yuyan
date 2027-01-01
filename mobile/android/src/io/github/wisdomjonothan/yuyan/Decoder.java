@@ -373,6 +373,26 @@ public final class Decoder {
         for(int k=0;k<key.length();k++)if(u(pos+1+k)!=key.charAt(k))return false;
         return true;
     }
+    // Independent probes for optional nine-key hints. Do not build a new
+    // chart, invalidate an unfinished path or evict real inputs from cache.
+    boolean dictionaryPrefix(String key){
+        int at=lower(key);
+        return at<size && hasPrefix(offset(at),key);
+    }
+    String commonWord(String digits){
+        if(digits.length()>16)return "";
+        int at=lower(digits);
+        if(at>=size || compare(digits,offset(at))!=0)return "";
+        List<Word> top=read(offset(at),3);
+        if(top.isEmpty())return "";
+        Word best=top.get(0);
+        int n=best.text.length();
+        // Require a more frequent entry for short, collision-prone pairs.
+        if(best.abbreviated || n<2 || n>4 || best.score<(n==2?-4.0:-6.75)
+                || !digits(best.spelling).equals(digits))return "";
+        for(Word other:top)if(!best.text.equals(other.text) && other.score>best.score-1.5)return "";
+        return best.text;
+    }
     boolean lexical(String code,Word w) {
         if(w==null||w.used!=code.length())return false;
         for(Word item:exact(code))

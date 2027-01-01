@@ -474,6 +474,7 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     _noSuggestions=[prefs boolForKey:@"noSuggestions"];
     _noChat=[prefs boolForKey:@"noChat"];
     _learning=[prefs boolForKey:@"learnSelections"];
+    _learned.setLearnTwice([prefs boolForKey:@"learnTwice"]);
     _groups=(unsigned)[prefs integerForKey:@"termGroups"]&7;
     _skin=[prefs integerForKey:@"skin"];
     if(_skin<0 || _skin>=(NSInteger)skinNames().count)_skin=0;
@@ -998,16 +999,23 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
             [r addArrangedSubview:b];
         }
         r=[self row];
-        NSString *status=_private?@"隐私模式中 · 个人学习已暂停":_learning?
-            [NSString stringWithFormat:@"个人学习  开  ·  已记 %zu 个词",_learned.size()]:@"个人学习  关";
+        NSString *status=_private?@"隐私中 · 学习暂停":_learning?@"个人学习  开":@"个人学习  关";
         UIButton *learn=[self button:status action:@"learn" size:15 kind:(_learning && !_private)?2:1];
         learn.enabled=!_private;
         [r addArrangedSubview:learn];
+        BOOL twice=_learned.learnTwice();
+        UIButton *confirm=[self button:twice?@"选两次再记  开":@"选两次再记  关"
+                                action:@"learnTwice" size:15 kind:twice && [self canLearn]?2:1];
+        confirm.enabled=[self canLearn];
+        if(twice)confirm.accessibilityTraits|=UIAccessibilityTraitSelected;
+        [r addArrangedSubview:confirm];
         UILabel *hint=[UILabel new];hint.numberOfLines=2;hint.textAlignment=NSTextAlignmentCenter;
         hint.font=[UIFont systemFontOfSize:13 weight:UIFontWeightRegular];
         auto c=colors(_skin,self.traitCollection);
         hint.backgroundColor=rgb(c.board);hint.textColor=rgb(c.ink);
-        hint.text=@"本机保存 2–6 字短词，最多 256 条。关闭后保留。\n记词或选两次，同读音的词在句中优先。";
+        hint.text=[self canLearn]?[NSString stringWithFormat:@"本机已记 %zu / 256 个短词，关闭后保留。\n%@",
+                   _learned.size(),twice?@"同框同码手选同词两次才保存。记词立即生效。":@"手选一次保存，记词或再选一次可在句中优先。"]:
+                   @"开启个人学习后可选择「选两次再记」。\n本机保存 2–6 字短词，最多 256 条。关闭后保留。";
         [_body addArrangedSubview:hint];
         r=[self row];
         if([self canLearn] && _learned.size() && !_confirmForget)[self add:r title:@"管理已学词" id:@"memory"];
@@ -1392,11 +1400,18 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     [self insert:stringOf(w.text) associate:YES];
     // insertText: has no acceptance result. Require a deliberate tap, no
     // document change during insertion, and the same non-sensitive field.
-    if(manual && !suggested && _decoder && !_private && !_sensitive && !self.textDocumentProxy.isSecureTextEntry &&
+    BOOL eligible=manual && !suggested && _decoder && !_private && !_sensitive && !self.textDocumentProxy.isSecureTextEntry &&
        document && [document isEqualToString:self.textDocumentProxy.documentIdentifier.UUIDString] &&
-       w.text.size()<=18 && (_decoder->lexical(input,w) || _terms.lexical(input,w,_groups))){
-        if(edited)_decoder->remember(input,w.text);
-        if([self canLearn] && _learned.record(input,w,true))[self saveWords];
+       w.text.size()<=18 && (_decoder->lexical(input,w) || _terms.lexical(input,w,_groups));
+    if(eligible && edited)_decoder->remember(input,w.text);
+    if(manual){
+        BOOL twice=_learned.learnTwice();
+        if(![self canLearn] || ![document isEqualToString:_document] ||
+           (twice && (_fieldType!=UIKeyboardTypeDefault || self.textDocumentProxy.keyboardType!=_fieldType)))
+            _learned.clearPending();
+        else if(!eligible || (twice && (_page==YYRevise || _revision.pending())))
+            _learned.discardPending(input);
+        else if(_learned.record(input,w,true))[self saveWords];
     }
     if(_page==YYExpand || _page==YYRevise){_page=YYType;[self render];}else [self renderStrip];
 }
@@ -1623,11 +1638,11 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
         if(skin>=0 && skin<(NSInteger)skinNames().count){
             _skin=skin;[prefs setInteger:_skin forKey:@"skin"];
         }
-    }else if([key isEqualToString:@"lang"]){_latin=_sensitive || !_decoder || !_latin;_caps=_upper=NO;_page=YYType;}
+    }else if([key isEqualToString:@"lang"]){_learned.clearPending();_latin=_sensitive || !_decoder || !_latin;_caps=_upper=NO;_page=YYType;}
     else if([key isEqualToString:@"num"])_page=YYNumber;
     else if([key isEqualToString:@"mark"])_page=YYSymbol;
     else if([key isEqualToString:@"emoji"])_page=YYEmoji;
-    else if([key isEqualToString:@"settings"])_page=_page==YYSettings?YYType:YYSettings;
+    else if([key isEqualToString:@"settings"]){_learned.clearPending();_page=_page==YYSettings?YYType:YYSettings;}
     else if([key isEqualToString:@"words"])_page=YYWords;
     else if([key hasPrefix:@"term:"]){
         NSInteger bit=[key substringFromIndex:5].integerValue;
@@ -1639,10 +1654,16 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
             _learning=!_learning;[prefs setBool:_learning forKey:@"learnSelections"];
             [self restoreWords];
         }
+    }else if([key isEqualToString:@"learnTwice"]){
+        if(_page==YYWords && [self canLearn]){
+            _learned.setLearnTwice(!_learned.learnTwice());
+            [prefs setBool:_learned.learnTwice() forKey:@"learnTwice"];
+        }
     }
     else if([key isEqualToString:@"left"] || [key isEqualToString:@"right"]) {
         [self.textDocumentProxy adjustTextPositionByCharacterOffset:[key isEqualToString:@"left"]?-1:1];
     }else if([key isEqualToString:@"nine"] || [key isEqualToString:@"full"]){
+        _learned.clearPending();
         _nine=[key isEqualToString:@"nine"];_latin=_sensitive || !_decoder;_page=YYType;
         [prefs setBool:_nine forKey:@"nine"];
     }else if([key isEqualToString:@"privacy"]){

@@ -16,7 +16,7 @@ public final class VoiceCapture implements VoiceInput {
     private static final int RATE=16000;
     private final Context app;
     private final Handler main=new Handler(Looper.getMainLooper());
-    private volatile boolean closed,stopping;
+    private volatile boolean closed,stopping,extended;
     private volatile int generation;
     private AudioRecord mic;
     private Model model;
@@ -24,7 +24,7 @@ public final class VoiceCapture implements VoiceInput {
     public VoiceCapture(Context context){app=context.getApplicationContext();}
     public void start(Listener listener){
         int token=++generation;
-        stopping=false;
+        stopping=false;extended=false;
         WORKER.execute(()->{
             String failure="无法加载离线模型，请检查剩余空间或重新安装语音版";
             try{
@@ -65,26 +65,34 @@ public final class VoiceCapture implements VoiceInput {
             main.post(listener::started);
             long start=SystemClock.elapsedRealtime(),last=start;
             int total=0;
-            while(!closed&&!stopping&&generation==token&&SystemClock.elapsedRealtime()-start<30000 && total<RATE*30){
+            while(!closed&&!stopping&&generation==token&&SystemClock.elapsedRealtime()-start<limit()*1000L && total<RATE*limit()){
                 int n=input.read(samples,0,samples.length,AudioRecord.READ_BLOCKING);
                 if(n<=0){if(stopping||closed)break;throw new IOException("Audio read");}
                 if(closed)break;
                 total+=n;
                 boolean finalPart=recognizer.acceptWaveForm(samples,n);
                 Arrays.fill(samples,(short)0);
-                if(finalPart)words.append(field(recognizer.getResult(),"text"));
+                if(finalPart)append(words,field(recognizer.getResult(),"text"));
                 long now=SystemClock.elapsedRealtime();
                 if(finalPart||now-last>=250){
-                    String part=words.toString()+(finalPart?"":field(recognizer.getPartialResult(),"partial"));
-                    main.post(()->listener.partial(part));last=now;
+                    String preview=finalPart?words.toString():
+                        append(new StringBuilder(words),field(recognizer.getPartialResult(),"partial")).toString();
+                    main.post(()->listener.partial(preview));last=now;
                 }
             }
         }finally{
             Arrays.fill(samples,(short)0);
             synchronized(this){stopMic();input.release();}
         }
-        return closed?"":words.append(field(recognizer.getFinalResult(),"text")).toString().trim();
+        return closed?"":append(words,field(recognizer.getFinalResult(),"text")).toString().trim();
     }
+    private StringBuilder append(StringBuilder buffer,String text){
+        if(text.trim().isEmpty())return buffer;
+        if(extended&&buffer.length()>0)buffer.append('\n');
+        return buffer.append(text.trim());
+    }
+    private int limit(){return extended?120:30;}
+    public void extend(){extended=true;}
     private static String field(String json,String key)throws JSONException{
         return new JSONObject(json).optString(key,"");
     }

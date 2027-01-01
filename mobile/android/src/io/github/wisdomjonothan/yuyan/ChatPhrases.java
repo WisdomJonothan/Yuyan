@@ -15,6 +15,10 @@ final class ChatPhrases {
     }
     private final Map<String,List<Entry>> initials=new HashMap<>(),mixed=new HashMap<>(),prefix=new HashMap<>();
     private final Map<String,String> endings=new HashMap<>();
+    // Same-row left/right and same-column up/down only. Never cross the
+    // 3/4 or 6/7 row breaks, or use the syllable separator at position 1.
+    private static final String[] NEIGHBORS={"","","35","26","57","2468","359","48","579","68"};
+    private final Map<String,String> ninePhrases=new HashMap<>();
 
     ChatPhrases(InputStream input)throws IOException{
         try(BufferedReader reader=new BufferedReader(new InputStreamReader(input,StandardCharsets.UTF_8))){
@@ -48,9 +52,47 @@ final class ChatPhrases {
     }
     private void index(String text,String full,String abbr,String both){
         Entry word=new Entry(text,full);
+        if(Character.isDigit(full.charAt(0))){
+            exactPhrase(full,text);
+            // Short initials and mixed spellings collide too often.
+            if(abbr.length()>=6)exactPhrase(abbr,text);
+            if(both.length()>=6)exactPhrase(both,text);
+        }
         initials.computeIfAbsent(abbr,key->new ArrayList<>()).add(word);
         if(!both.equals(abbr))mixed.computeIfAbsent(both,key->new ArrayList<>()).add(word);
         prefix.computeIfAbsent(full.substring(0,3),key->new ArrayList<>()).add(word);
+    }
+    private void exactPhrase(String key,String text){
+        ninePhrases.merge(key,text,(a,b)->a.equals(b)?a:"");
+    }
+    static final class Mistap {
+        final String text,keys;
+        final int index;
+        Mistap(String text,String keys,int index){this.text=text;this.keys=keys;this.index=index;}
+    }
+    Mistap mistap(String code,Decoder decoder){
+        if(decoder==null || code.length()<5 || code.length()>24)return null;
+        for(int i=0;i<code.length();i++)if(code.charAt(i)<'2'||code.charAt(i)>'9')return null;
+        if(ninePhrases.containsKey(code) || initials.containsKey(code) || mixed.containsKey(code)
+                || decoder.dictionaryPrefix(code))return null;
+        // At most four direct lookups per key. A second plausible answer
+        // cancels the hint, even when it comes from a different source.
+        Mistap pick=null;
+        char[] buffer=code.toCharArray();
+        for(int i=0;i<buffer.length;i++){
+            String adjacent=NEIGHBORS[code.charAt(i)-'0'];
+            for(int j=0;j<adjacent.length();j++){
+                buffer[i]=adjacent.charAt(j);
+                String keys=new String(buffer);
+                String phrase=ninePhrases.get(keys),word=decoder.commonWord(keys);
+                if(phrase==null && word.isEmpty())continue;
+                if(phrase!=null && (phrase.isEmpty()||!word.isEmpty()&&!phrase.equals(word)))return null;
+                if(pick!=null)return null;
+                pick=new Mistap(phrase==null?word:phrase,keys,i);
+            }
+            buffer[i]=code.charAt(i);
+        }
+        return pick;
     }
     private void append(List<String> result,List<Entry> bucket,String first,String incomplete){
         if(result.size()>=LIMIT || bucket==null)return;

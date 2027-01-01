@@ -51,7 +51,8 @@ public final class KeyboardUiTest {
     }
     private static final class MockVoice implements VoiceInput {
         Listener callback;
-        boolean closed,stopped;
+        boolean closed,stopped,extended;
+        public void extend(){extended=true;}
         int starts;
         public void start(Listener listener){starts++;callback=listener;listener.started();}
         public void finish(){stopped=true;}
@@ -104,6 +105,57 @@ public final class KeyboardUiTest {
         VoiceText.load(new java.io.ByteArrayInputStream("xiao\t小晓肖\n".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         ime.speech=new MockVoice();input(InputType.TYPE_CLASS_TEXT);
         return ime.speech;
+    }
+    @Test public void speechPersonalTerms(){
+        SharedPreferences prefs=ime.getSharedPreferences("settings",Context.MODE_PRIVATE);
+        MockVoice mic=enableVoice();
+        press("听写");mic.callback.complete("通知小明");
+        press("说修改指令");mic.callback.complete("小是黄晓明的晓");
+        press("记住改法");assertNotNull(find(keyboard,"小明 → 晓明"));
+        assertTrue(new VoiceLexicon(prefs).entries.isEmpty());
+        press("返回草稿");assertNotNull(find(keyboard,"通知晓明"));
+        press("记住改法","确认保存");
+        VoiceLexicon dict=new VoiceLexicon(prefs);
+        assertEquals(1,dict.entries.size());
+        assertFalse(prefs.getString("speechTerms","").contains("通知"));
+        assertNull(dict.save(dict.entries.get(0),new VoiceLexicon.Rule("小明","晓明","项目")));
+        press("继续听写");mic.callback.complete("项目通知小明\n周末约小明");
+        assertNotNull(find(keyboard,"通知晓明\n项目通知晓明\n周末约小明"));
+        press("撤销");assertNotNull(find(keyboard,"通知晓明\n项目通知小明\n周末约小明"));
+        dict.remove(dict.entries.get(0));
+        assertTrue(new VoiceLexicon(prefs).entries.isEmpty());
+    }
+    @Test public void speechConflictAndNoCascade(){
+        VoiceLexicon dict=new VoiceLexicon(ime.getSharedPreferences("settings",Context.MODE_PRIVATE));
+        assertNotNull(dict.save(null,new VoiceLexicon.Rule("一","壹","")));
+        assertNotNull(dict.save(null,new VoiceLexicon.Rule("123","321","")));
+        assertNull(dict.save(null,new VoiceLexicon.Rule("小明","晓明","项目")));
+        assertNull(dict.save(null,new VoiceLexicon.Rule("小明","肖明","家庭")));
+        assertNull(dict.save(null,new VoiceLexicon.Rule("小明老师","林老师","")));
+        assertNull(dict.save(null,new VoiceLexicon.Rule("林老师","王老师","")));
+        assertNull(dict.save(null,new VoiceLexicon.Rule("att","AT&T","")));
+        assertEquals("家庭项目小明。项目找晓明。小明。林老师，attic AT&T",
+            dict.apply("家庭项目小明。项目找小明。小明。小明老师，attic ATT"));
+        assertNull(VoiceLexicon.suggestion("今天读三体","今天读《三体》"));
+        assertNull(VoiceLexicon.suggestion("明天下午","明天"));
+    }
+    @Test public void speechExtendedOnlyForCurrentDictation(){
+        MockVoice mic=enableVoice();press("听写","连续听写");
+        assertTrue(mic.extended);
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(31));
+        assertFalse(mic.stopped);
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(89));
+        assertTrue(mic.stopped);
+        mic.callback.complete("第一段\n嗯 第二段");
+        assertNotNull(find(keyboard,"第一段\n第二段"));
+        mic.stopped=false;
+        press("说修改指令");assertNull(find(keyboard,"连续听写"));
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(31));
+        assertTrue(mic.stopped);
+        mic.callback.complete("把第二段改成明天");
+        assertNotNull(find(keyboard,"第一段\n明天"));
+        press("继续听写");assertNotNull(find(keyboard,"连续听写"));
+        press("取消本段");assertEquals(0,ime.attempts);
     }
     @Test public void speechBothLayoutsAndUndo(){
         assertNull(find(keyboard,"听写"));
@@ -277,6 +329,62 @@ public final class KeyboardUiTest {
             assertEquals("你好",ime.output.toString());ime.output.setLength(0);
             input(InputType.TYPE_CLASS_TEXT);press("26 键");
         }
+    }
+    @Test public void mistapOnlyAcceptsOneAdjacentUnambiguousKey()throws Exception{
+        Decoder model=(Decoder)field("model").get(ime);
+        ChatPhrases hints=(ChatPhrases)field("chat").get(ime);
+        String[][] examples={{"64425","nihao","你好"},{"7587832","shurufa","输入法"},
+            {"94397364","xiexieni","谢谢你"},{"579928","lszyaq","路上注意安全"},
+            {"7436474582452","shengrikuaile","生日快乐"}};
+        for(String[] item:examples){
+            ChatPhrases.Mistap fix=hints.mistap(item[0],model);
+            assertNotNull(item[0],fix);
+            assertEquals(item[2],fix.text);assertEquals(Decoder.digits(item[1]),fix.keys);
+            assertNull(hints.mistap(fix.keys,model));
+        }
+        for(String skip:new String[]{"579926", // 6 and 7 straddle the row break
+                "579925","579988", // diagonal or multiple changes
+                "92674264425", // 早上好 and 晚上好 share a code
+                "7487833", // a dictionary entry even if the nearby alternative is more frequent
+                "64429", // a valid dictionary prefix
+                "5799","5799'28","5799270","shurufa","2222222222222222222222222"})
+            assertNull(skip,hints.mistap(skip,model));
+    }
+    @Test public void mistapOnlyCommitsExplicitlyAndLeavesSpaceAlone()throws Exception{
+        press("九键");digits("579928");
+        TextView suggestion=find(keyboard,"纠 路上注意安全");assertNotNull(suggestion);
+        assertTrue(suggestion.getContentDescription().toString().contains("第6键 8 改为 7"));
+        Decoder.Word first=(Decoder.Word)((java.util.List<?>)field("choices").get(ime)).get(0);
+        assertNotEquals("路上注意安全",first.text);
+        press("语燕  ·  空格");assertEquals(first.text,ime.output.toString());
+        suggestion.performClick();assertEquals(1,ime.attempts);
+        input(InputType.TYPE_CLASS_TEXT);digits("64425");
+        ime.reject=true;press("纠 你好");assertEquals("64425",field("code").get(ime));
+        ime.reject=false;press("纠 你好");assertEquals("",field("code").get(ime));
+        assertEquals(first.text+"你好",ime.output.toString());
+        assertFalse(ime.getSharedPreferences("learned",Context.MODE_PRIVATE).contains("words"));
+        digits("7487835");press("纠 输入法");assertTrue(ime.output.toString().endsWith("你好输入法"));
+    }
+    @Test public void mistapDoesNotDisplaceExactLockedOrPrivateInput()throws Exception{
+        press("九键");digits("579927");assertNotNull(find(keyboard,"续 路上注意安全"));
+        assertNull(described(keyboard,"九键纠错"));
+        press("×");digits("64426");assertNotNull(find(keyboard,"你好"));
+        assertNull(described(keyboard,"九键纠错"));
+        press("⌫","5  JKL");TextView stale=find(keyboard,"纠 你好");assertNotNull(stale);
+        press("ni");assertNull(find(keyboard,"纠 你好"));stale.performClick();
+        assertEquals(0,ime.attempts);
+        SharedPreferences settings=ime.getSharedPreferences("settings",Context.MODE_PRIVATE);
+        for(String key:new String[]{"private","chatHints"}){
+            settings.edit().putBoolean(key,key.equals("private")).commit();
+            input(InputType.TYPE_CLASS_TEXT);digits("64425");assertNull(find(keyboard,"纠 你好"));
+            settings.edit().putBoolean(key,!key.equals("private")).commit();
+        }
+        for(int type:new int[]{InputType.TYPE_CLASS_NUMBER,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD,
+                InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS}){
+            input(InputType.TYPE_CLASS_TEXT);digits("64425");stale=find(keyboard,"纠 你好");assertNotNull(stale);
+            input(type);stale.performClick();assertNull(find(keyboard,"纠 你好"));
+        }
+        assertEquals(0,ime.attempts);
     }
     @Test public void chatInitialsMixedAndPrefix()throws Exception{
         ChatPhrases chat=(ChatPhrases)field("chat").get(ime);
@@ -662,6 +770,50 @@ public final class KeyboardUiTest {
             assertFalse("letter "+ch,views.isEmpty());
             assertTrue(views.get(0).performClick());
         }
+    }
+    @Test public void mixLatinWordsAndFullPinyin()throws Exception{
+        for(String[] example:new String[][]{
+                {"github","GitHub"},{"wifi","WiFi"},{"pdf","PDF"},{"chatgpt","ChatGPT"},
+                {"wifimima","WiFi密码"},{"dakaigithub","打开GitHub"},{"fasongpdfwenjian","发送PDF文件"}}){
+            input(InputType.TYPE_CLASS_TEXT);
+            spell(example[0]);
+            assertEquals("",ime.output.toString());
+            TextView offer=find(keyboard,example[1]);
+            assertNotNull(example[0],offer);
+            assertEquals("中英混输 "+example[1],offer.getContentDescription());
+            assertFalse(offer.isLongClickable());
+            assertTrue(offer.performClick());
+            assertEquals(example[1],ime.output.toString());
+            assertEquals("",field("code").get(ime));
+            ime.output.setLength(0);
+        }
+        assertEquals(0,ime.textReads);
+    }
+    @Test public void mixLatinKeepsSpaceAndEnter()throws Exception{
+        Decoder model=(Decoder)field("model").get(ime);
+        String first=model.lookup("ai","","").get(0).text;
+        spell("ai");assertNotNull(find(keyboard,"AI"));
+        press("语燕  ·  空格");assertEquals(first,ime.output.toString());
+        spell("github");press("换行");assertEquals(first+"github",ime.output.toString());
+        spell("woaini");assertNull(find(keyboard,"我AI你"));press("我爱你");
+        assertEquals(first+"github我爱你",ime.output.toString());
+    }
+    @Test public void mixLatinRejectsStaleAndPrivateEdits(){
+        spell("github");TextView old=find(keyboard,"GitHub");assertNotNull(old);
+        ime.reject=true;press("GitHub");assertEquals(1,ime.attempts);
+        ime.reject=false;press("GitHub");assertEquals("GitHub",ime.output.toString());
+        old.performClick();assertEquals(2,ime.attempts);
+        spell("wifi");TextView previous=find(keyboard,"WiFi");assertNotNull(previous);
+        input(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        previous.performClick();assertEquals(2,ime.attempts);
+        assertNull(find(keyboard,"WiFi"));
+        input(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        spell("github");assertNull(find(keyboard,"GitHub"));
+        ime.info.imeOptions=EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+        input(InputType.TYPE_CLASS_TEXT);spell("pdf");assertNull(find(keyboard,"PDF"));
+        ime.info.imeOptions=0;input(InputType.TYPE_CLASS_TEXT);
+        press("隐私");spell("wifi");assertNull(find(keyboard,"WiFi"));
+        assertEquals(0,ime.textReads);
     }
     @Test public void optionalTermsSupportBothKeyboardsAndInitials(){
         SharedPreferences settings=ime.getSharedPreferences("settings",Context.MODE_PRIVATE);

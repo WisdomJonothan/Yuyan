@@ -2,11 +2,13 @@
 
 An offline Chinese Pinyin input method for Windows and Android, with an iOS keyboard extension available as source.
 
-[Try the keyboard](https://wisdomjonothan.github.io/Yuyan/) · [Mobile v0.1.14](https://github.com/WisdomJonothan/Yuyan/releases/tag/v0.1.14) · [Windows v0.1.13](https://github.com/WisdomJonothan/Yuyan/releases/tag/v0.1.13) · [简体中文](README.md)
+[Try the keyboard](https://wisdomjonothan.github.io/Yuyan/) · [Mobile v0.1.15](https://github.com/WisdomJonothan/Yuyan/releases/tag/v0.1.15) · [Windows v0.1.13](https://github.com/WisdomJonothan/Yuyan/releases/tag/v0.1.13) · [简体中文](README.md)
 
 Windows can remember corrections you explicitly save in the [voice dictionary](docs/voice-terms.png). An optional keyword limits a replacement to the same sentence. You can also remove a final period or dictate punctuation edits. In full Pinyin, enable the optional semicolon shortcut to pick the second candidate.
 
-Choose one Android APK. The 111 MB [offline voice edition](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.14/Yuyan-0.1.14-Android-Voice.apk) bundles Vosk and a Mandarin model. Tap 听写 to record for up to 30 seconds, then speak a correction and review the [draft](docs/voice-android.png) before inserting it. The 53 MB standard edition omits microphone permission. Both work offline. Android microphone capture has yet to be tested on a physical device.
+Choose one Android APK. The 111 MB [offline voice edition](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.15/Yuyan-0.1.15-Android-Voice.apk) bundles Vosk and a Mandarin model. Tap 听写 to record for up to 30 seconds, optionally extend the current recording to 2 minutes with 连续听写, then speak a correction and review the [draft](docs/voice-android.png) before inserting it. The 53 MB standard edition omits microphone permission. Both work offline. Android microphone capture has yet to be tested on a physical device.
+
+On Android, try 64425 on T9 and tap 纠 你好 to correct one adjacent digit. In Chinese QWERTY, type wifimima to pick WiFi密码. Both suggestions leave the space bar unchanged. The voice edition lets you explicitly save corrections with optional same-sentence keywords. Both mobile keyboards support a second confirmation before a manually chosen word is learned.
 
 On Android, backspace over a freshly committed Chinese word and tap the restore button to recover the original Pinyin or T9 keys. This needs a text field that reports cursor changes. Long-press the Chinese full stop for a decimal point or the comma for a list separator.
 

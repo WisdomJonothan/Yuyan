@@ -13,6 +13,7 @@ interface VoiceInput {
         void error(String reason);
     }
     void start(Listener listener);
+    void extend();
     void finish();
     void close();
 

@@ -88,15 +88,17 @@ try {
     }
     & "$kit\zipalign.exe" -f -P 16 4 "$build\base.apk" "$build\aligned.apk"
     Assert-AndroidExit "Zipalign"
+    # The aligned APK is the only input to the signing stage.
+    Remove-Item -LiteralPath "$build\base.apk"
     $store=$env:YUYAN_KEYSTORE
     $aliasName="yuyan"
-    $releaseName="Yuyan-0.1.14-Android.apk"
+    $releaseName="Yuyan-0.1.15-Android.apk"
     $passArg="env:YUYAN_STORE_PASS"
     if(!$Release){
         New-Item -ItemType Directory -Force -Path .cache | Out-Null
         $store=if($Preview){".cache\preview.p12"}else{".cache\debug.p12"}
         $passArg="pass:android"
-        $releaseName="Yuyan-0.1.14-Android-debug.apk"
+        $releaseName="Yuyan-0.1.15-Android-debug.apk"
         if($Preview){$releaseName="Yuyan-Android-Preview.apk"}
         if(!(Test-Path -LiteralPath $store)){
             & $keytool -genkeypair -storetype PKCS12 -keystore $store -storepass android -keypass android -alias $aliasName -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Android Debug, O=Android, C=US"
@@ -107,6 +109,7 @@ try {
     $apk=Join-Path $build $releaseName
     & $java -jar "$kit\lib\apksigner.jar" sign --ks $store --ks-key-alias $aliasName --ks-pass $passArg --v4-signing-enabled false --out $apk "$build\aligned.apk"
     Assert-AndroidExit "Signing"
+    Remove-Item -LiteralPath "$build\aligned.apk"
     & $java -jar "$kit\lib\apksigner.jar" verify --verbose --print-certs $apk
     Assert-AndroidExit "APK signature"
     & "$kit\zipalign.exe" -c -P 16 4 $apk

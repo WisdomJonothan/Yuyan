@@ -109,8 +109,12 @@ public:
         bool first=false;
     };
 private:
-    static constexpr size_t limit=256;
+    static constexpr size_t limit=256,pendingLimit=32;
     std::vector<Entry> words;
+    // Session-only picks, one per exact key sequence. Neither rank() nor
+    // encode() reads these entries, even when saving another word.
+    std::vector<Entry> pending;
+    bool twice=false;
     static bool valid(View code,View word){
         if(code.size()<2 || code.size()>24 || word.size()<6 || word.size()>18 || !Decoder::han(word))return false;
         return code.find_first_not_of("abcdefghijklmnopqrstuvwxyz")==View::npos ||
@@ -128,16 +132,34 @@ private:
         return std::find_if(words.begin(),words.end(),[&](const auto &w){return w.code==code;});
     }
 public:
-    void clear(){words.clear();}
+    bool learnTwice() const {return twice;}
+    void setLearnTwice(bool enabled){twice=enabled;clearPending();}
+    void clearPending(){pending.clear();}
+    void discardPending(View code){
+        auto pos=std::find_if(pending.begin(),pending.end(),[&](const auto &w){return w.code==code;});
+        if(pos!=pending.end())pending.erase(pos);
+    }
+    void clear(){words.clear();clearPending();}
     size_t size() const {return words.size();}
     const Entry &at(size_t i) const {return words.at(i);}
     bool remove(size_t i){
         if(i>=words.size())return false;
+        discardPending(words[i].code);
         words.erase(words.begin()+i);
         return true;
     }
     bool record(View code,const Candidate &w,bool permitted,bool explicitSave=false){
-        if(!permitted || w.used!=code.size() || !valid(code,w.text) || !aligned(w.text,w.spelling))return false;
+        if(!permitted){clearPending();return false;}
+        bool pair=false,sameReading=false;
+        if(!pending.empty()){
+            auto pick=std::find_if(pending.begin(),pending.end(),[&](const auto &e){return e.code==code;});
+            if(pick!=pending.end()){
+                pair=pick->word==w.text;
+                sameReading=pair && pick->spelling==w.spelling;
+                pending.erase(pick);
+            }
+        }
+        if(w.used!=code.size() || !valid(code,w.text) || !aligned(w.text,w.spelling))return false;
         bool nine=code.front()<='9',full=!w.shortCode && keys(w.spelling,nine)==code;
         if(!full){
             if(!w.shortCode)return false;
@@ -146,11 +168,16 @@ public:
                 if(i==0 || w.spelling[i-1]=='\'')initials+=w.spelling[i];
             if(explicitSave || keys(initials,nine)!=code)return false;
         }
+        Text spelling=full?w.spelling:Text{};
+        if(twice && !explicitSave && !pair){
+            if(pending.size()==pendingLimit)pending.erase(pending.begin());
+            pending.push_back({Text(code),w.text,std::move(spelling)});
+            return false;
+        }
         auto pos=find(code);
         bool repeated=full && pos!=words.end() && pos->word==w.text && pos->spelling==w.spelling;
-        bool confirmed=explicitSave || repeated;
+        bool confirmed=explicitSave || repeated || (full && sameReading);
         explicitSave=explicitSave || (repeated && pos->explicitSave);
-        Text spelling=full?w.spelling:Text{};
         if(pos!=words.end()){
             if(pos==words.begin() && pos->word==w.text && pos->spelling==spelling &&
                pos->confirmed==confirmed && pos->explicitSave==explicitSave)return false;
