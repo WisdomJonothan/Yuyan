@@ -27,6 +27,8 @@ internal sealed class PersonalWords
         word.Length>=1 && word.Length<=4 && word.All(Prediction.Han);
 
     internal string Find(string key)=>enabled && index.TryGetValue(key,out var word) ? word : null;
+    internal IEnumerable<(string Key,string Word)> Entries() =>
+        enabled ? words.ToArray() : Array.Empty<(string,string)>();
 
     internal void Remember(string key,string word)
     {
@@ -78,24 +80,43 @@ internal sealed class PersonalWords
     {
         if (!dirty || !enabled || file==null)return;
         dirty=false;
-        Try(()=>{
+        Save(words);
+    }
+
+    private bool Save(IEnumerable<(string Key,string Word)> entries) =>
+        file==null || Try(()=>{
             Directory.CreateDirectory(Path.GetDirectoryName(file));
-            string content=string.Join("\n",words.Select(p=>p.Key+"\t"+p.Word));
+            string content=string.Join("\n",entries.Select(p=>p.Key+"\t"+p.Word));
             var bytes=ProtectedData.Protect(Encoding.UTF8.GetBytes(content),null,DataProtectionScope.CurrentUser);
             File.WriteAllBytes(file+".tmp",bytes);
             if (File.Exists(file))File.Replace(file+".tmp",file,null);
             else File.Move(file+".tmp",file);
         });
+
+    // Commit before discarding any in-memory entry. A locked file can
+    // then be retried without losing the word or any pending additions.
+    internal bool Forget(string key,string word)
+    {
+        if (!enabled || key==null || word==null || Find(key)!=word)return false;
+        if (!(words.Count==1 ? DeleteFiles() : Save(words.Where(p=>p.Key!=key))))return false;
+        words.RemoveAll(p=>p.Key==key);
+        index.Remove(key);
+        dirty=false;
+        return true;
     }
 
-    internal bool Clear()
-    {
-        dirty=false;
-        words.Clear();
-        index.Clear();
-        return file==null || Try(()=>{
+    private bool DeleteFiles() =>
+        file==null || Try(()=>{
             if (File.Exists(file+".tmp"))File.Delete(file+".tmp");
             if (File.Exists(file))File.Delete(file);
         });
+
+    internal bool Clear()
+    {
+        if(!DeleteFiles())return false;
+        dirty=false;
+        words.Clear();
+        index.Clear();
+        return true;
     }
 }

@@ -67,6 +67,26 @@ internal static class Preview
         if(!opts.Tech || !opts.Engineering || opts.Office || opts.Learn)throw new Exception("domain toggles");
         Application.DoEvents();
         Capture(panel,"screen5");
+        panel.Go(2);
+        var phrase=panel.Controls.OfType<Panel>().Single().Controls.OfType<Panel>()
+            .SelectMany(p=>p.Controls.OfType<TextBox>()).Single(b=>b.AccessibleName=="短语");
+        phrase.Text="路上注意安全！";
+        Application.DoEvents();
+        Capture(panel,"shortcuts");
+        opts.Learn=true;e.Reload();
+        foreach(var code in new[]{"huifu","liming","yiyi"}){e.SetCode(code);e.Handle(Keys.D2);}
+        panel.Go(6);
+        Application.DoEvents();
+        var pane=panel.Controls.OfType<Panel>().Single().Controls.OfType<Panel>().Single();
+        var table=pane.Controls.OfType<ListView>().Single();
+        var search=pane.Controls.OfType<TextBox>().Single();
+        if(table.Items.Count<2)throw new Exception("preference list");
+        Capture(panel,"word-memory");
+        search.Text="huifu";
+        if(table.Items.Count!=1 || table.Items[0].Text!="恢复")throw new Exception("search personal word");
+        e.SetPrivate(true);panel.Go(6);
+        if(!table.IsDisposed)throw new Exception("private preference view");
+        e.SetPrivate(false);opts.Learn=false;e.Reload();
         panel.Hide();
         using var candidate=new CandidateWindow();
         void Popup(string name)

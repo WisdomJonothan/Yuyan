@@ -29,6 +29,7 @@ try {
             throw "Missing out\data\readings.tsv. Rebuild the Windows data using scripts/data.py."
         }
         $options += "/resource:out\data\readings.tsv,Yuyan.Readings.tsv"
+        $options += "/resource:data\initials.tsv,Yuyan.Initials.tsv"
         if (Test-Path -LiteralPath "data\sentence.bin") {
             if ((Get-Item -LiteralPath "data\sentence.bin").Length -ne 1708816) {
                 throw "Invalid Windows sentence model size."

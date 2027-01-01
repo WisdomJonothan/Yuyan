@@ -159,11 +159,13 @@ internal sealed partial class Engine
 
     private void ConfirmCorrections(string final)
     {
+        var seen=settings.RepeatChoice ? new HashSet<string>() : null;
         foreach(var step in history)
         {
             if(step.Selected==null || string.CompareOrdinal(final,step.Start,step.Selected,0,2)!=0 ||
                 !SentenceRecall.Matches(units,step.Start,step.Selected))continue;
             string code=string.Join("",units,step.Start,2);
+            if(seen!=null && (!seen.Add(code) || !AcceptPreference(code,step.Selected)))continue;
             RememberForSentences(code,step.Selected);
             if(settings.Learn)learned.Remember("0/"+code,step.Selected);
         }

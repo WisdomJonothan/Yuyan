@@ -701,6 +701,37 @@ public final class KeyboardUiTest {
     @Test public void candidateExpansion(){
         press("s","h","i","⌄","是");assertEquals("是",ime.output.toString());
     }
+    @Test public void nineKeyVowelSplitOnlyOnExpansion()throws Exception{
+        press("九键");
+        String reading="huijiageitadao",split="回家给他打哦";
+        digits(Decoder.digits(reading));
+        java.util.List<?> ordinary=(java.util.List<?>)field("choices").get(ime);
+        String first=((Decoder.Word)ordinary.get(0)).text;
+        String page=ordinary.subList(0,5).toString();
+        assertNull(find(keyboard,split));
+        press("⌄");
+        assertEquals(page,((java.util.List<?>)field("choices").get(ime)).subList(0,5).toString());
+        assertNotNull(find(keyboard,split));assertEquals("",ime.output.toString());
+        press("⌃");assertNull(find(keyboard,split));
+        press("语燕  ·  空格");assertEquals(first,ime.output.toString());
+        input(InputType.TYPE_CLASS_TEXT);digits(Decoder.digits(reading));press("⌄",split);
+        assertEquals(first+split,ime.output.toString());assertEquals("",field("code").get(ime));
+    }
+    @Test public void nineKeyVowelSplitHonoursLocksAndBoundaries()throws Exception{
+        Decoder decoder=(Decoder)field("model").get(ime);
+        for(String raw:new String[]{"nihao","nihaoa","xiexienio","wanshangdianhua","womenyihuiquxian"}){
+            String code=Decoder.digits(raw);
+            assertNull(raw,decoder.finalVowelSplit(code,decoder.lookup(code,"","")));
+        }
+        String code=Decoder.digits("huijiageitadao");
+        java.util.List<Decoder.Word> words=decoder.lookup(code,"","");
+        Decoder.Word split=decoder.finalVowelSplit(code,words);
+        assertNotNull(split);assertEquals("hui'jia'gei'ta'da'o",split.spelling);
+        assertEquals(code,Decoder.digits(split.spelling));assertEquals(code.length(),split.used);
+        assertEquals(words.toString(),decoder.lookup(code,"","").toString());
+        assertNull(decoder.finalVowelSplit(code,decoder.lookup(code,"hui","")));
+        decoder.clearPath();assertNull(decoder.finalVowelSplit(code,words));
+    }
     @Test public void rejectedWritesKeepTheSpellingAndStopPunctuation(){
         ime.reject=true;
         press("n","i","h","a","o","，");

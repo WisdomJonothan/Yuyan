@@ -1,0 +1,28 @@
+name: 一句不好打的话
+description: 反映漏词、误选、纠错或需要多次翻页的场景
+title: "[选词] "
+body:
+  - type: markdown
+    attributes:
+      value: 这是公开页面。请使用虚构文字，不要粘贴真实对话、密码、姓名、地址或个人词库。
+  - type: input
+    id: platform
+    attributes:
+      label: 语燕版本、平台与键盘
+      placeholder: 例如 Android 14，语燕 0.1.11，九键
+    validations:
+      required: true
+  - type: textarea
+    id: sequence
+    attributes:
+      label: 输入了哪些拼音或按键
+      placeholder: 例如从空白输入框开始，输入 579927，再点「续」
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 你想打出什么，实际发生了什么
+      description: 可补充翻页次数、是否开启记忆或隐私模式，以及能否重复触发。
+    validations:
+      required: true

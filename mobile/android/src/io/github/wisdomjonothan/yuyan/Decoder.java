@@ -812,6 +812,43 @@ public final class Decoder {
         if(out.size()>48)out.subList(48,out.size()).clear();
     }
     private static final String FINAL_PARTICLES="吗吧呢啦呀嘛啊哦呗哇";
+    // Only the expanded nine-key list calls this. A final vowel may be a
+    // particle of its own. Reuse an actual path one key before the end,
+    // preserving all earlier syllables and words of a competitive reading.
+    // Do not run another search or write back into the normal beam.
+    Word finalVowelSplit(String code,List<Word> ranked){
+        int len=code.length();
+        if(len<CONTEXT_MIN || triples==null || !Character.isDigit(code.charAt(0)) || !pathCode.equals(code)
+                || !pathSyllable.isEmpty() || chart.size()!=len+1)return null;
+        List<Word> previous=chart.get(len-1);
+        if(previous.isEmpty())return null;
+        for(int i=0;i<Math.min(PRESERVE,ranked.size());i++){
+            Word whole=ranked.get(i);
+            int n=whole.text.length(),end=whole.spelling.length()-1;
+            if(whole.abbreviated || whole.used!=len || n<4 || end<2
+                    || whole.spelling.charAt(end-1)=='\'' || !digits(whole.spelling).equals(code))continue;
+            String vowel=whole.spelling.substring(end);
+            if("aoe".indexOf(vowel)<0)continue;
+            for(Word tail:exact(vowel)){
+                if(tail.abbreviated || !tail.spelling.equals(vowel) || tail.text.length()!=1
+                        || FINAL_PARTICLES.indexOf(tail.text.charAt(0))<0)continue;
+                for(Word left:previous){
+                    if(left.score<previous.get(0).score-4)break;
+                    if(left.abbreviated || left.text.length()!=n || left.spelling.length()!=end
+                            || !whole.spelling.startsWith(left.spelling)
+                            || !left.text.regionMatches(0,whole.text,0,n-1))continue;
+                    // The last word must also fit its original sentence.
+                    // Pure phonetic splits of a common word are often noise.
+                    char a=left.text.charAt(n-3),b=left.text.charAt(n-2),c=left.text.charAt(n-1);
+                    if(triple(a,b,c)<=0 || evidence(a,b,c)<1.55 || FINAL_PARTICLES.indexOf(c)>=0)continue;
+                    String text=left.text+tail.text;
+                    for(Word existing:ranked)if(existing.text.equals(text))return null;
+                    return new Word(text,left.spelling+"'"+vowel,whole.score,len,false);
+                }
+            }
+        }
+        return null;
+    }
     private String pathCode="",pathSyllable="",pathPrevious="";
     private final List<List<Word>> chart=new ArrayList<>();
     public void clearPath(){

@@ -126,13 +126,14 @@ internal sealed class Dashboard : Form
 
     internal void Go(int dest)
     {
+        if(dest==6 && engine.Private)dest=5;
         if (Testing) ResetInput?.Invoke();
         selected=dest;
         page.SuspendLayout();
         if (editor != null) text=editor.Text;
         editor=null; state=null; guide=null;
         while (page.Controls.Count > 0) page.Controls[0].Dispose();
-        for(int i=0;i<nav.Count;i++) { nav[i].Selected=(i==dest); nav[i].Invalidate(); }
+        for(int i=0;i<nav.Count;i++) { nav[i].Selected=(i==(dest==6?5:dest)); nav[i].Invalidate(); }
         switch(dest) {
             case 0: Practice(); break;
             case 1: Preferences(); break;
@@ -140,6 +141,7 @@ internal sealed class Dashboard : Form
             case 3: HelpPage(); break;
             case 4: AppearancePage(); break;
             case 5: Vocabulary(); break;
+            case 6: MemoryPage(); break;
         }
         page.ResumeLayout(true);
         UpdateState();
@@ -308,6 +310,8 @@ internal sealed class Dashboard : Form
         var learn=Toggle("跨次启动记住选词",20,47,settings.Learn,v=>settings.Learn=v,local);
         learn.Enabled=!engine.Private;
         learn.CheckedChanged+=(_,_)=>RefreshCount();
+        var manage=Btn("查看选词记忆",296,46,146,36,()=>Go(6),false,local);
+        manage.Enabled=!engine.Private;
         var clear=Btn("清空个人词表",455,46,147,36,()=>{
             if (MessageBox.Show(this,"删除本机记住的选词并清除本次记忆？快捷短语和置顶词会保留。",
                 "语燕",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
@@ -315,13 +319,65 @@ internal sealed class Dashboard : Form
             RefreshCount();
         },false,local);
         clear.Enabled=!engine.Private;
-        L("只在本机记明确改选的 1–4 字词和编码。全拼整句也会参考选过的 2–4 字词。",
-            18,92,588,30,13,false,Style.Quiet,local);
-        L("关闭后暂停使用，已记内容仍保留。隐私模式下不读写个人词表。",
-            18,126,588,30,13,false,Style.Quiet,local);
+        var twice=Toggle("选两次再记",20,88,settings.RepeatChoice,v=>settings.RepeatChoice=v,local);
+        twice.Width=D(151);twice.Enabled=!engine.Private;
+        L("本次运行同码同词手动改选两次，才影响推荐。",180,90,418,30,13,false,Style.Quiet,local);
+        L("长期只记 1–4 字词。关闭后暂停使用，已记内容保留。隐私模式暂停记忆。",
+            18,130,588,30,13,false,Style.Quiet,local);
         RefreshCount();
         L("可连续改几处，退格逐次撤回，按空格确认。",31,509,407,37,13,false,Style.Quiet);
         Btn("试打长句",505,508,148,40,()=>Example("","bangwodaibeikafei"),true);
+    }
+
+    private void MemoryPage()
+    {
+        Title("选词记忆","查看自己改选过的词。忘掉偏好后，普通词库、手动置顶和快捷短语仍然保留。");
+        var box=Box(31,104,622,383);
+        L("搜索",16,14,54,32,14,true,Style.Quiet,box);
+        var query=Add(new TextBox {Font=F(16),MaxLength=32,AccessibleName="搜索词或拼音"},73,17,292,32,box);
+        var count=L("",377,14,225,32,13,false,Style.Teal,box);
+        count.TextAlign=ContentAlignment.MiddleRight;
+        var list=Add(new ListView {View=View.Details,FullRowSelect=true,MultiSelect=false,HideSelection=false,
+            BorderStyle=BorderStyle.None,Font=F(14),BackColor=Color.White,ForeColor=Style.Ink,
+            AccessibleName="选词偏好，选中可单独忘掉"},17,68,586,230,box);
+        list.Columns.Add("词",D(125));list.Columns.Add("编码",D(175));
+        list.Columns.Add("拼音方案",D(122));list.Columns.Add("来源",D(139));
+        var note=L("",16,308,588,59,13,false,Style.Quiet,box);
+        void Reload()
+        {
+            list.BeginUpdate();list.Items.Clear();
+            string q=query.Text.Trim();
+            foreach(var item in engine.Preferences())
+            {
+                string code=item.Key.Substring(2);
+                if(q.Length>0 && !item.Word.Contains(q) && code.IndexOf(q,StringComparison.OrdinalIgnoreCase)<0)continue;
+                string scheme=Options.Schemes[item.Key[0]-'0'].Name;
+                list.Items.Add(new ListViewItem(new[]{item.Word,code,scheme,item.Source}){Tag=item.Key});
+            }
+            list.EndUpdate();
+            count.Text="找到 "+list.Items.Count+" 条";
+            note.Text=engine.LearningError?"本机长期词表读写失败，请检查权限和磁盘空间。":
+                "「本次」影响单独选词，「句中」用于长句，「长期」可跨次启动。"+
+                (settings.Learn?"":"\n长期记忆已关闭，保留的长期词条暂不显示。");
+            if(list.Items.Count==0 && !engine.LearningError)note.Text=q.Length>0?"没有匹配的词或拼音。":
+                "暂无生效的记忆。请先在候选里手动改选一个短词。\n关闭长期记忆时，保留的长期词条暂不显示。";
+        }
+        query.TextChanged+=(_,_)=>Reload();
+        Btn("返回词库",31,507,125,40,()=>Go(5));
+        Btn("刷新",170,507,98,40,Reload);
+        Btn("只忘这一项",503,507,150,40,()=>{
+            if(engine.Private){Go(5);return;}
+            if(list.SelectedItems.Count==0){note.Text="请先在上面的列表里选一个词。";return;}
+            var row=list.SelectedItems[0];
+            string key=(string)row.Tag,word=row.Text;
+            if(MessageBox.Show(this,$"忘掉「{row.SubItems[2].Text} · {key.Substring(2)}」对应的「{word}」？\n只移除该行列出的偏好，不删除普通词库里的词。",
+                "语燕",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+            if(engine.Private||list.IsDisposed)return;
+            bool ok=engine.ForgetPreference(key,word);
+            Reload();
+            note.Text=ok?"已忘掉这项选词偏好。其他拼音和用词不受影响。":"记录已变化或无法写入本机词表，请刷新后重试。";
+        },true);
+        Reload();
     }
 
     private void AppearancePage()
@@ -478,11 +534,39 @@ internal sealed class Dashboard : Form
         var list=Add(new ListView { View=View.Details,FullRowSelect=true,MultiSelect=false,HideSelection=false,
             BorderStyle=BorderStyle.None,Font=F(14),BackColor=Color.White,ForeColor=Style.Ink },17,130,586,230,box);
         list.Columns.Add("编码",D(133)); list.Columns.Add("短语",D(423));
+        var hint=L("",14,81,474,34,13,false,Style.Quiet,box);
+        string suggestion="";
+        var apply=Btn("用简拼",500,81,103,34,()=>{
+            raw.Text=suggestion;
+            raw.Focus();raw.SelectAll();
+        },false,box);
+        void Guide()
+        {
+            var phrase=value.Text.Trim();
+            suggestion=Shortcut.Suggest(phrase,settings.Phrases);
+            apply.Visible=suggestion.Length!=0;
+            var k=raw.Text.Trim().ToLowerInvariant();
+            if(k.Length==0) k=suggestion;
+            if(!Options.ValidCode(k))
+            {
+                hint.Text=phrase.Length==0?"先填短语，自动推荐简拼。也可自定 2–24 个英文字母。":"请用 2–24 个英文字母填写编码。";
+                return;
+            }
+            var digits=Shortcut.Digits(k);
+            string other=settings.Phrases.Keys.FirstOrDefault(x=>x!=k && Shortcut.Digits(x)==digits);
+            string status=k[0]=='u'||k[0]=='v'?"全拼下被工具占用":
+                settings.Phrases.TryGetValue(k,out var prior) && prior!=phrase?"同码已存在，保存前会确认":
+                other!=null?"九键同码 "+other:"";
+            hint.Text=(status!=""?status+"    ·    ":"")+(suggestion!=""?"建议 "+suggestion+"    ·    ":"")+"九键 "+digits;
+        }
+        raw.TextChanged+=(_,_)=>Guide();
+        value.TextChanged+=(_,_)=>Guide();
         void Reload()
         {
             list.Items.Clear();
             foreach(var entry in settings.Phrases.OrderBy(e=>e.Key))
                 list.Items.Add(new ListViewItem(new[]{entry.Key,entry.Value}));
+            Guide();
         }
         Reload();
         list.SelectedIndexChanged+=(_,_)=>{
@@ -491,11 +575,14 @@ internal sealed class Dashboard : Form
         };
         Btn("保存",500,38,103,36,()=>{
             var k=raw.Text.Trim().ToLowerInvariant();var v=value.Text.Trim();
+            if(k.Length==0) k=suggestion;
             if (!Options.ValidCode(k)||!Options.ValidValue(v)||(!settings.Phrases.ContainsKey(k)&&settings.Phrases.Count>=500))
             { MessageBox.Show(this,"编码用 2–24 个英文字母，短语用 1–100 个字符。最多 500 条。","语燕");return; }
+            if(settings.Phrases.TryGetValue(k,out var prior)&&prior!=v &&
+                MessageBox.Show(this,$"编码 {k} 已有短语「{prior}」。\n要替换为「{v}」吗？","语燕",
+                    MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
             settings.Phrases[k]=v; SaveOptions?.Invoke(); Reload();raw.Clear();value.Clear();
         },true,box);
-        L("例如：wdr → 我到楼下了。相同编码会更新原短语。",14,81,580,32,13,false,Style.Quiet,box);
         Btn("删除选中项",31,507,130,40,()=>{
             if(list.SelectedItems.Count==0)return;
             if(MessageBox.Show(this,"删除选中的快捷短语？","语燕",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
@@ -582,7 +669,7 @@ internal sealed class Dashboard : Form
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         if(!AllowClose && e.CloseReason==CloseReason.UserClosing)
-        { e.Cancel=true; ResetInput?.Invoke(); Hide(); }
+        { e.Cancel=true; ResetInput?.Invoke(); Hide(); if(selected==6)Go(5); }
         base.OnFormClosing(e);
     }
 }

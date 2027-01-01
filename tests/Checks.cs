@@ -273,6 +273,11 @@ internal static class Checks
         Check(Prediction.CleanTail("", "你好<script>") == "你好", "tail");
         Check(Prediction.CleanTail("", "123456") == "", "discard non-Han");
         Check(!Options.ValidCode("xy\n") && !Options.ValidValue("一\r\n二"), "bad phrase");
+        var shortcuts=new System.Collections.Generic.Dictionary<string,string>();
+        Check(Shortcut.Suggest("路上注意安全！",shortcuts)=="lszyaq" && Shortcut.Digits("lszyaq")=="579927","phrase key");
+        Check(Shortcut.Suggest("!?1",shortcuts)=="" && Shortcut.Suggest("VIP",shortcuts)=="xvip","shortcut special");
+        shortcuts.Add("kpwxap","别的短语");
+        Check(Shortcut.Suggest("路上注意安全呀",shortcuts)=="lszyaqy","nine-key collision");
         engine.SetPrivate(true);
         Type("shenti");
         engine.Handle(Keys.Space);
@@ -473,6 +478,54 @@ internal static class Checks
         Console.WriteLine("Term, local correction and personal word checks passed.");
     }
 
+    private static void PreferenceChecks(Rime rime)
+    {
+        string file=Path.Combine(Path.GetTempPath(),"YuyanPreference-"+Guid.NewGuid().ToString("N")+".bin");
+        try
+        {
+            var opts=new Options {Remember=true,Learn=true,Model=false};
+            var engine=new Engine(rime,opts,null,file);
+            opts.Phrases["demo"]="短语";
+            opts.Pins["0/ceshi"]="测试";
+            Check(!engine.Preferences().Any(),"shortcuts and pins are not learned rows");
+            engine.SetCode("liming");
+            Check(engine.Handle(Keys.D2).Text=="李明","choose a name for preference removal");
+            var row=engine.Preferences().Single();
+            Check(row.Key=="0/liming" && row.Word=="李明" && row.Source=="本次、句中、长期",
+                "merge only the same code and word");
+            Check(!engine.ForgetPreference(row.Key,"黎明") && !engine.ForgetPreference("2/liming",row.Word) &&
+                !engine.ForgetPreference("0/li'ming",row.Word),"ignore stale words and unrelated codes");
+            engine.FlushLearned();
+            engine.SetCode("shipin");
+            Check(engine.Handle(Keys.D2).Text=="食品","another pending preference");
+            using(File.Open(file,FileMode.Open,FileAccess.Read,FileShare.None))
+                Check(!engine.ForgetPreference(row.Key,row.Word) && engine.Preferences().Contains(row),
+                    "failed save preserves session and long-term rows");
+            Check(engine.ForgetPreference(row.Key,row.Word) && !engine.ForgetPreference(row.Key,row.Word),
+                "retry and remove exactly once");
+            Check(engine.Preferences().Single().Word=="食品" && opts.Pins.Count==1 && opts.Phrases.Count==1,
+                "preserve unrelated words and settings");
+            var disk=new PersonalWords(file);
+            disk.Enable(true);
+            Check(disk.Count==1 && disk.Find("0/shipin")=="食品","forget commits all pending changes immediately");
+            engine.SetPrivate(true);
+            Check(!engine.Preferences().Any() && !engine.ForgetPreference("0/shipin","食品"),"private preferences blocked");
+            engine.SetPrivate(false);
+            Check(engine.Preferences().Single().Source=="长期","leave private mode with storage intact");
+            opts.Learn=false;engine.Reload();
+            Check(!engine.Preferences().Any() && !engine.ForgetPreference("0/shipin","食品"),"disabled storage hidden");
+            engine.SetCode("xi'an");
+            string chosen=engine.Handle(Keys.D2).Text;
+            Check(engine.Preferences().Any(p=>p.Key=="0/xian" && p.Word==chosen && p.Source=="句中") &&
+                engine.ForgetPreference("0/xi'an",chosen) && !engine.Preferences().Any(),
+                "forget a delimited spelling and its normalized sentence alias");
+            opts.Learn=true;engine.Reload();
+            Check(engine.ForgetPreference("0/shipin","食品") && !File.Exists(file),"forget the last saved word");
+        }
+        finally {File.Delete(file);File.Delete(file+".tmp");}
+        Console.WriteLine("Selective preference removal and encrypted save checks passed.");
+    }
+
     private static void MultiChecks(Rime rime)
     {
         const string code="tabatademimigaosulewo", target="她把她的秘密告诉了我";
@@ -540,6 +593,58 @@ internal static class Checks
         engine.SetCode(code);Replace(0,target);engine.Handle(Keys.Space);
         Check(engine.LearnedCount==1 && engine.ClearLearned(),"no learning entire correction");
         Console.WriteLine("Multiple corrections, undo and in-sentence preferences passed.");
+    }
+
+    private static void RepeatChecks(Rime rime)
+    {
+        var opts=new Options{Model=false,Learn=true,RepeatChoice=true,ContextRank=false};
+        var e=new Engine(rime,opts,null);
+        void Choose()
+        {
+            e.SetCode("huifu");
+            Check(e.Choices[0].Text=="回复" && e.Handle(Keys.D2).Text=="恢复","explicit second choice");
+        }
+        Choose();
+        Check(!e.Preferences().Any() && e.LearnedCount==0,"first selection stays pending");
+        e.ClearMemory();Choose();
+        Check(!e.Preferences().Any(),"clear pending");
+        e.SetPrivate(true);Choose();e.SetPrivate(false);Choose();
+        Check(!e.Preferences().Any(),"private choice cannot complete a pair");
+        Choose();
+        Check(e.Preferences().Single().Word=="恢复" && e.LearnedCount==1,"repeat confirms");
+        e.SetCode("huifu");Check(e.Handle(Keys.Space).Text=="恢复","use confirmed word");
+        Check(e.ForgetPreference("0/huifu","恢复") && !e.Preferences().Any(),"forget confirmed word");
+        Choose();Check(!e.Preferences().Any(),"new confirmation after forgetting");
+        Console.WriteLine("Repeat choice and private boundaries passed.");
+    }
+
+    private static void VowelBoundaries(Rime rime)
+    {
+        var opts=new Options {Remember=false,Model=false};
+        var e=new Engine(rime,opts,null);
+        foreach(var (raw,head,goal) in new[]{
+            ("xialeditiejiugeinidao","下了地铁就给你到","下了地铁就给你打哦"),
+            ("woxiangquxian","我想曲线","我想去西安"),
+            ("woxiangmaipiao","我想买票","我想买皮袄"),
+            ("woxiangkanqie","我想看且","我想看企鹅"),
+            ("womenquhuan","我们去换","我们去湖岸")})
+        {
+            e.Reset();
+            foreach(char c in raw)Check(e.Handle(Key(c)).Text=="","no premature vowel commit");
+            Check(e.Choices[0].Text==head && e.Raw==raw,"retain single syllable "+raw);
+            int rank=e.Choices.FindIndex(c=>c.Text==goal);
+            Check(rank>0 && rank<2*Engine.PageSize,"split vowel candidate "+raw);
+            if(raw.EndsWith("dao",StringComparison.Ordinal))
+                Check(rank<Engine.PageSize && !e.Choices.Any(c=>c.Text==goal.Substring(0,goal.Length-1)),
+                    "do not drop final vowel");
+            if(rank>=Engine.PageSize)e.Handle(Keys.PageDown);
+            Check(e.Handle(Keys.D1+rank%Engine.PageSize).Text==goal && !e.Composing,"commit split "+raw);
+            e.SetCode(raw);
+            Check(e.Handle(Keys.Space).Text==head,"space keeps default "+raw);
+        }
+        e.SetCode("woxiangquxi'an");
+        Check(e.Handle(Keys.Space).Text=="我想去西安","honor explicit vowel boundary");
+        Console.WriteLine("Vowel boundary alternatives and original space selection passed.");
     }
 
     private static void ChatChecks(Rime rime)
@@ -747,7 +852,10 @@ internal static class Checks
             if(args.Contains("--paint"))PaintTimings();
             Unit(engine, options);
             WordChecks(rime);
+            PreferenceChecks(rime);
+            RepeatChecks(rime);
             MultiChecks(rime);
+            VowelBoundaries(rime);
             if(ChatPhrases.Shared.Count>0)ChatChecks(rime);
             options.Remember = false;
             Basic(engine,"typing");Basic(engine,"holdout");

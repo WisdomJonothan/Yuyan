@@ -93,7 +93,7 @@ internal sealed partial class Engine
         return learned.Clear();
     }
 
-    internal void ClearMemory() { memory.Clear(); selectedWords.Clear(); Reset(); }
+    internal void ClearMemory() { memory.Clear(); selectedWords.Clear(); pendingChoices.Clear(); Reset(); }
     internal void DismissHint() => Hint = "";
     internal void Reset()
     {
@@ -217,6 +217,7 @@ internal sealed partial class Engine
                         otherOrder=Choices;otherSource=Source;Choices=expanded;
                         if(Choices[0]!=otherOrder[0])Source="整句";
                     }
+                    SplitEnding(parts);
                 }
                 if(!Private && settings.Sentence && settings.Scheme==0 && Cursor==Raw.Length &&
                    Source is "" or "整句" or "语境" && parts.Length>=3 && parts.Length<=24 &&
@@ -242,6 +243,47 @@ internal sealed partial class Engine
             if(Hint=="" && !complete)Hint=RepairSpelling(parts);
         }
         HasMore = Choices.Count > PageSize;
+    }
+
+    // A Rime suffix may cover the right number of characters but stop
+    // before a vowel. Resolve that boundary after ranking so the new
+    // spelling can never change what pressing space would have committed.
+    private void SplitEnding(string[] parts)
+    {
+        int n=parts.Length-1;
+        string last=parts[n];
+        if(!Raw.EndsWith(last,StringComparison.Ordinal))return;
+        for(int i=1;i<last.Length;i++)
+        {
+            if(!"aeo".Contains(last[i]))continue;
+            string left=last.Substring(0,i),right=last.Substring(i);
+            if(!SentenceRecall.FullSyllable(left) || !SentenceRecall.FullSyllable(right))continue;
+            string pair=rime.Suffix(left+"'"+right,1).FirstOrDefault()?.Text;
+            if(pair?.Length!=2 ||
+               !SentenceRecall.Matches(left,pair[0]) || !SentenceRecall.Matches(right,pair[1]))continue;
+            bool known=lexicon.Known(pair);
+            string prefix=known ? Choices.FirstOrDefault(c=>c.Index>=0 && c.Text.Length==n &&
+                SentenceRecall.Matches(parts,0,c.Text))?.Text ?? Choices[0].Text.Substring(0,n) : null;
+            string whole=known ? prefix+pair : null;
+            void Complete(List<Choice> list)
+            {
+                for(int j=1;j<list.Count;j++)
+                {
+                    var c=list[j];
+                    if(c.Index!=Choice.Sentence || c.Text.Length!=parts.Length ||
+                       SentenceRecall.Matches(last,c.Text[n]) ||
+                       !SentenceRecall.Matches(left,c.Text[n]))continue;
+                    string result=whole ?? (right.Length==1 ? c.Text+pair[1] : null);
+                    if(result!=null && !list.Any(x=>x.Text==result))list[j]=new Choice(result,Choice.Sentence);
+                    else list.RemoveAt(j--);
+                }
+            }
+            Complete(Choices);
+            if(otherOrder!=null)Complete(otherOrder);
+            if(whole!=null && !Choices.Any(c=>c.Text==whole))
+                Choices.Insert(Math.Min(2*PageSize-1,Choices.Count),new Choice(whole,Choice.Variant));
+            if(known || right.Length==1)return;
+        }
     }
 
     // The native decoder often returns one complete sentence followed by
@@ -430,16 +472,18 @@ internal sealed partial class Engine
             if (Choices.Count > 0) value = rime.Select(Choices[0].Index);
             if (value.Length == 0) return Taken;
         }
-        if (!Private && settings.Learn && deliberate && !Partial && i>0 && item.Index!=-1 &&
+        bool accept=!settings.RepeatChoice || (!Private && deliberate && !Partial && i>0 && item.Index!=-1 &&
+            AcceptPreference(Raw,value));
+        if (accept && !Private && settings.Learn && deliberate && !Partial && i>0 && item.Index!=-1 &&
             value.Length==syllables && value.Length<=4)learned.Remember(PinCode,value);
         if (!Private && deliberate && !Partial && settings.Scheme==0)
         {
-            if(i>0 && item.Index!=-1 && value.Length==syllables && value.Length>=2 &&
+            if(accept && i>0 && item.Index!=-1 && value.Length==syllables && value.Length>=2 &&
                value.Length<=4 && value.All(Prediction.Han))
                 RememberForSentences(Raw,value);
             if(i==0 && Source=="已改")ConfirmCorrections(value);
         }
-        if (!Private && settings.Remember && !Partial && item.Index!=-1 &&
+        if (accept && !Private && settings.Remember && !Partial && item.Index!=-1 &&
             i > 0 && Raw.Length >= 2 && Raw.Length <= 24 && value.Length <= 8)
         {
             if (memory.Count >= 128) memory.Clear();
@@ -464,6 +508,7 @@ internal sealed partial class Engine
             settings.Pins[PinCode]=c.Text;
         }
         memory.Remove(Raw);
+        pendingChoices.Remove(PinCode);
         Build();
         return true;
     }

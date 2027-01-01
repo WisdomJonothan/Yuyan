@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#faf7ef">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<title>语燕拼音 · 在线试打</title>
+<meta name="description" content="试试只敲六个键，打出「路上注意安全」。语燕是开源、离线的中文输入法，支持 Windows、安卓 9 键和 26 键。">
+<meta property="og:title" content="语燕拼音 · 路上注意安全，六键怎么打？">
+<meta property="og:image" content="https://wisdomjonothan.github.io/Yuyan/palace.jpg">
+<link rel="icon" href="swallow.svg">
+<link rel="stylesheet" href="style.css">
+<script defer src="words.js"></script><script defer src="engine.js"></script><script defer src="app.js"></script>
+<script defer src="shortcuts.js"></script>
+</head>
+<body>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+<symbol id="shuffle" viewBox="0 0 24 24"><path d="M3 11a9 9 0 0 1 15-6l3 3m0-6v6h-6M21 13a9 9 0 0 1-15 6l-3-3m0 6v-6h6"/></symbol>
+<symbol id="play" viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></symbol>
+<symbol id="erase" viewBox="0 0 24 24"><path d="M9 5h12v14H9l-7-7zm2 4 6 6m-6 0 6-6"/></symbol>
+<symbol id="share" viewBox="0 0 24 24"><path d="M12 15V3m-5 5 5-5 5 5M5 11H4v10h16V11h-1"/></symbol>
+<symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+<symbol id="star" viewBox="0 0 24 24"><path d="m12 2 3 6.5 7 1-5 5 1 7-6-3.3-6 3.3 1-7-5-5 7-1z"/></symbol>
+</defs></svg>
+<header>
+<a class="brand" href="./"><img src="swallow.svg" width="44" height="44" alt="">语燕拼音</a>
+<nav><a href="#context" class="wide">同音选词</a><a href="#phrases">做简码</a><a href="https://github.com/WisdomJonothan/Yuyan" class="github"><svg><use href="#star"/></svg>GitHub</a>
+<a class="solid" href="#get"><svg><use href="#download"/></svg>下载<span class="wide">语燕</span></a></nav>
+</header>
+<main>
+<section id="playground" aria-label="聊天短句试打">
+<div class="topline">
+<span class="eyebrow">语 燕 &nbsp; / &nbsp; 离 线 试 打</span>
+<div class="paint" role="group" aria-label="更换皮肤">
+<button data-skin="palace" aria-pressed="true">丹阙</button><button data-skin="mist" aria-pressed="false">烟汀</button></div>
+</div>
+<div class="stage">
+<div class="prompt">
+<div class="prompt-row"><span id="intro">试试只打声母</span><button id="another"><svg><use href="#shuffle"/></svg>换一句</button></div>
+<h1 id="target">路上注意安全</h1>
+<div id="sequence" aria-label="推荐按键"></div>
+<p id="explanation"></p>
+<div class="actions"><button class="start" id="auto"><svg><use href="#play"/></svg><span>演示一遍</span></button><button id="share"><svg><use href="#share"/></svg>分享这句</button></div>
+</div>
+<div class="keyboard">
+<div class="toolrow">
+<div class="tabs" role="group" aria-label="键盘布局"><button data-mode="9" aria-pressed="true">九键</button><button data-mode="26" aria-pressed="false">26 键</button></div>
+<button id="reset">重新输入</button></div>
+<div class="screen">
+<div id="typed" dir="ltr"></div>
+<div id="suggestions" aria-live="polite"></div>
+</div>
+<div id="keys"></div>
+</div>
+</div>
+<div class="baseline"><span>取自语燕的 1,428 条聊天短句 · <button id="browse">查一句简拼</button></span><span class="wide">支持键盘输入与点按</span></div>
+</section>
+<noscript>请开启 JavaScript 使用本地试打。下载入口在页面下方。</noscript>
+<section id="context" class="context">
+<div><div class="kicker">端侧选词 &nbsp; / &nbsp; Qwen3 0.6B</div>
+<h2>同一个拼音，换个前文呢？</h2>
+<p>试着切换例句，或自己改写前文。这里单独展示手机端从 Qwen 提取的离线联想分数。完整版还会结合词频和整句模型。</p>
+</div>
+<div class="homophones">
+<div class="pairs" aria-label="选择一组同音词" role="group"></div>
+<div class="prefix"><input id="before" type="text" maxlength="40" autocomplete="off" spellcheck="false" aria-label="试着修改前文"><span id="py"></span></div>
+<div id="ranked" aria-live="polite"></div>
+<div id="examples"></div>
+</div>
+</section>
+<section id="phrases" class="context">
+<div><div class="kicker">个人短语 &nbsp; / &nbsp; 本页生成</div>
+<h2>给常用的话取个简码。</h2>
+<p>写一句常用语，核对首字母或自己取名。添加后下载 TSV，导入 Windows 或安卓的「快捷短语」，打简码即可选用。</p>
+<p class="fine">仅在本页处理，刷新清空。导出的文件为明文，请勿填写敏感信息。Windows 导入会覆盖同码短语，建议先备份。</p>
+</div>
+<div class="homophones">
+<label for="phrase">常用语</label>
+<input id="phrase" placeholder="例如 我到楼下了，慢慢来" maxlength="100" autocomplete="off" spellcheck="false">
+<div class="code-line">
+<label>简码<input id="shortcut" placeholder="2–24 个字母" maxlength="24" autocomplete="off" spellcheck="false" autocapitalize="off" inputmode="latin"></label>
+<button id="suggest">用简拼</button><button id="add" class="solid">添加</button>
+</div>
+<div id="digits" role="status"></div>
+<div id="saved"></div>
+<button id="export" class="solid" disabled>下载 TSV</button>
+</div>
+</section>
+<section id="get">
+<div class="kicker">开源 · 本地运行</div><h2>在自己的键盘上试试。</h2>
+<p>试打仅展示短句匹配和同音词打分，省略了普通候选，网页空格选首项。客户端请点「续」或在 Windows 按 Tab。网页不上传或存储输入内容。完整输入法还支持长句、改字和个人词库。Windows 另可接入本机 Ollama。</p>
+<div id="downloads">
+<a data-file="Windows-x64-Setup.exe"><strong>Windows 安装版</strong><small>10 / 11 · x64 · 未做代码签名</small></a>
+<a data-file="Windows-x64-Portable.zip"><strong>Windows 便携试打</strong><small>无需注册系统输入法</small></a>
+<a data-file="Android.apk"><strong>Android</strong><small>8.0+ · 签名 APK · 九键与 26 键</small></a>
+<a data-file="iOS-Source.zip"><strong>iOS 源码</strong><small>需 Mac 与 Xcode 自行签名</small></a>
+</div>
+<p class="fine"><a id="checksum">校验 SHA-256</a> · <a href="https://github.com/WisdomJonothan/Yuyan/blob/main/docs/privacy.md">隐私说明</a> · <a href="https://github.com/WisdomJonothan/Yuyan/issues/new/choose">反馈选词问题</a></p>
+</section>
+</main>
+<footer><span>语燕拼音 &nbsp; / &nbsp; GPL-3.0 &nbsp; <a href="https://github.com/WisdomJonothan/Yuyan/blob/main/NOTICE.md">数据来源</a></span><a class="github" href="https://github.com/WisdomJonothan/Yuyan"><svg><use href="#star"/></svg>在 GitHub 上 Star</a></footer>
+<dialog id="lookup" aria-labelledby="looktitle"><div class="prompt-row"><strong id="looktitle">查一句简拼</strong><button id="close">关闭</button></div>
+<input id="search" type="search" placeholder="输入中文、拼音或九键数字" aria-label="搜索短句" autocomplete="off" maxlength="50"><div id="found"></div></dialog>
+<dialog id="copybox" aria-label="手动复制分享内容"><p>选中复制，分享这句话的试打链接</p><textarea readonly rows="4"></textarea><button>关闭</button></dialog>
+<div id="toast" role="status"></div>
+</body></html>

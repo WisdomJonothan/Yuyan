@@ -520,6 +520,10 @@ public class YuyanIME extends InputMethodService {
             else if(revised!=null)choices.add(revised);
             else{
                 choices.addAll(ordinary(code,prior));
+                if(nine && expanded && repairs==null && filter.isEmpty() && caret==code.length()){
+                    Decoder.Word split=model.finalVowelSplit(code,choices);
+                    if(split!=null)choices.add(Math.min(7,choices.size()),split);
+                }
                 if(!suppressPersonal && filter.isEmpty() && learningActive()
                         && !pins.contains(pinKey()) && (nine?!digitPhrases.containsKey(code):shortcut()==null)){
                     if(!learned.promote(code,choices))personal=learned.embed(code,choices);

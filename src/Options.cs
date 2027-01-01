@@ -16,6 +16,7 @@ internal sealed class Options
     public bool Completion { get; set; } = true;
     public bool ContextRank { get; set; } = true;
     public bool Remember { get; set; } = true;
+    public bool RepeatChoice { get; set; }
     public bool Learn { get; set; }
     public bool Tech { get; set; }
     public bool Office { get; set; }

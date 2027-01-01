@@ -1,0 +1,17 @@
+# Yuyan · 语燕拼音
+
+An offline Chinese Pinyin input method for Windows and Android, with an iOS keyboard extension available as source.
+
+[Try the keyboard](https://wisdomjonothan.github.io/Yuyan/) · [Download v0.1.11](https://github.com/WisdomJonothan/Yuyan/releases/tag/v0.1.11) · [简体中文](README.md)
+
+[![Typing 路上注意安全 with six digits](docs/try.png)](https://wisdomjonothan.github.io/Yuyan/#9-240)
+
+Type **579927** on the nine-key pad or **lszyaq** on the letter keyboard. Tap the suggestion to enter 路上注意安全 (“Stay safe on the way”). The playground isolates 1,428 chat phrases and the mobile context table. It also builds personal shortcut files locally. TSV exports are plain text.
+
+- **Windows 10/11 x64** supports full Pinyin and seven double-Pinyin layouts. You can require a second deliberate selection before a word affects ranking, inspect the source of a personal preference and forget just that entry. The portable build only types in its own window. The installer is unsigned.
+- **Android 8+** offers T9 and QWERTY layouts, syllable corrections and personal phrases without internet permission. Testing so far uses simulated keyboards.
+- **iOS 15+** requires a Mac and Xcode for building and signing. Apple SDK and on-device testing are pending.
+
+Mobile ranking uses a local dictionary, sentence scoring and precomputed Qwen3 0.6B associations. Windows can optionally use a local Ollama instance. A late suggestion needs explicit acceptance.
+
+See the [build guide](docs/build.md), [iOS instructions](docs/ios.md), [privacy notes](docs/privacy.md), [benchmark limitations](docs/0.1.11.md) and [source licenses](NOTICE.md). Most documentation is in Chinese. When reporting an issue, please use a fictional example and leave out personal input data.
