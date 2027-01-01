@@ -21,6 +21,10 @@ import static org.junit.Assert.*;
 @LooperMode(LooperMode.Mode.PAUSED)
 public final class KeyboardUiTest {
     public static class TestIME extends YuyanIME {
+        MockVoice speech;
+        @Override boolean voiceSupported(){return speech!=null;}
+        @Override boolean voiceAllowed(){return speech!=null;}
+        @Override VoiceInput createVoice(){return speech;}
         final StringBuilder output=new StringBuilder();
         int deleteEvents;
         int textReads;
@@ -44,6 +48,14 @@ public final class KeyboardUiTest {
             });
         @Override public InputConnection getCurrentInputConnection(){return conn;}
         @Override public EditorInfo getCurrentInputEditorInfo(){return info;}
+    }
+    private static final class MockVoice implements VoiceInput {
+        Listener callback;
+        boolean closed,stopped;
+        int starts;
+        public void start(Listener listener){starts++;callback=listener;listener.started();}
+        public void finish(){stopped=true;}
+        public void close(){closed=true;}
     }
     private ServiceController<TestIME> lifecycle;
     private TestIME ime;
@@ -88,6 +100,78 @@ public final class KeyboardUiTest {
     private void press(String... labels){
         for(String s:labels){TextView key=find(keyboard,s);assertNotNull("Missing key "+s,key);assertTrue(key.performClick());}
     }
+    private MockVoice enableVoice(){
+        VoiceText.load(new java.io.ByteArrayInputStream("xiao\t小晓肖\n".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        ime.speech=new MockVoice();input(InputType.TYPE_CLASS_TEXT);
+        return ime.speech;
+    }
+    @Test public void speechBothLayoutsAndUndo(){
+        assertNull(find(keyboard,"听写"));
+        MockVoice mic=enableVoice();
+        for(int i=0;i<2;i++){
+            if(i==1){mic=enableVoice();press("九键");}
+            press("听写");
+            mic.callback.partial("通知 小明");
+            assertNotNull(find(keyboard,"通知小明"));
+            assertEquals(i,ime.attempts); // one confirmed commit per completed layout
+            press("结束听写");assertTrue(mic.stopped);
+            mic.callback.complete("通知 小明");
+            press("说修改指令","结束指令");
+            mic.callback.complete("小是黄晓明的晓");
+            assertNotNull(find(keyboard,"通知晓明"));
+            press("撤销");assertNotNull(find(keyboard,"通知小明"));
+            press("继续听写");mic.callback.complete("明天 开会");
+            assertNotNull(find(keyboard,"通知小明\n明天开会"));
+            press("上屏");assertTrue(mic.closed);
+        }
+        assertEquals("通知小明\n明天开会通知小明\n明天开会",ime.output.toString());
+        assertEquals(0,ime.textReads);
+    }
+    @Test public void speechNoStaleActions(){
+        MockVoice mic=enableVoice();
+        press("听写");mic.callback.complete("今 天 读 三 体");
+        TextView send=find(keyboard,"上屏");
+        press("说修改指令");
+        VoiceInput.Listener first=mic.callback;
+        press("取消本段","说修改指令");
+        first.complete("结尾加问号");
+        mic.callback.complete("给三体加书名号");
+        assertNotNull(find(keyboard,"今天读《三体》"));
+        send.performClick();assertEquals(0,ime.attempts);
+        ime.reject=true;press("上屏");assertNotNull(find(keyboard,"今天读《三体》"));
+        ime.reject=false;
+        TextView retained=find(keyboard,"上屏");
+        input(InputType.TYPE_CLASS_TEXT);
+        retained.performClick();assertTrue(mic.closed);
+        assertEquals(1,ime.attempts);assertEquals("",ime.output.toString());
+    }
+    @Test public void speechPrivacyAndDelayedResult(){
+        MockVoice mic=enableVoice();press("听写");
+        input(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        assertTrue(mic.closed);mic.callback.complete("不应出现");
+        assertNull(find(keyboard,"听写"));assertNull(find(keyboard,"不应出现"));
+        for(int type:new int[]{InputType.TYPE_CLASS_NUMBER,InputType.TYPE_CLASS_PHONE,
+            InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS,
+            InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS}){
+            input(type);assertNull(find(keyboard,"听写"));
+        }
+        ime.info.imeOptions=EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+        input(InputType.TYPE_CLASS_TEXT);assertNull(find(keyboard,"听写"));
+        ime.info.imeOptions=0;mic=enableVoice();press("听写");
+        ime.getSharedPreferences("settings",Context.MODE_PRIVATE).edit().putBoolean("private",true).commit();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(mic.closed);mic.callback.complete("不应出现");
+        assertNull(find(keyboard,"听写"));assertEquals(0,ime.attempts);
+    }
+    @Test public void speechFailureRetryAndHide(){
+        MockVoice mic=enableVoice();press("听写");mic.callback.error("设备忙");
+        assertNotNull(find(keyboard,"设备忙"));press("开始听写");mic.callback.complete("嗯 你好");
+        assertNotNull(find(keyboard,"你好"));press("撤销");assertNotNull(find(keyboard,"嗯你好"));
+        press("清空","撤销","继续听写");
+        ime.onWindowHidden();assertTrue(mic.closed);
+        mic.callback.complete("迟到的消息");
+        assertNull(find(keyboard,"上屏"));assertEquals(0,ime.attempts);
+    }
     private void render(String name,String first)throws Exception{render(name,first,786,1688);}
     private void render(String name,String first,int width,int height)throws Exception{
         keyboard.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
@@ -111,6 +195,12 @@ public final class KeyboardUiTest {
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Config(sdk={35},qualifiers="zh-rCN-w393dp-h844dp-port-xhdpi")
     public void initialPaint()throws Exception{
+        MockVoice mic=enableVoice();
+        render("voice-entry","听写");
+        press("听写");mic.callback.complete("通知小明，明天下午三点开会");
+        press("说修改指令");mic.callback.complete("小是黄晓明的晓");
+        render("voice-android","通知晓明，明天下午三点开会");
+        press("放弃草稿");ime.speech=null;input(InputType.TYPE_CLASS_TEXT);
         press("s","h","u","r","u","f","a");render("shurufa","输入法");
         press("×","九键","6  MNO","4  GHI","4  GHI","2  ABC","6  MNO");render("digits","你好");
         press("×","皮肤","暮紫","完成","6  MNO","4  GHI","4  GHI","2  ABC","6  MNO","ni");
@@ -648,6 +738,96 @@ public final class KeyboardUiTest {
         settings.edit().putBoolean("private",false).putBoolean("learnWords",false).commit();
         input(InputType.TYPE_CLASS_TEXT);assertNull(field("learned").get(ime));
         assertEquals(saved,store.getString("words",""));
+    }
+    private SharedPreferences startTwoPicks(boolean nine){
+        ime.getSharedPreferences("settings",Context.MODE_PRIVATE).edit().putBoolean("memory",false)
+            .putBoolean("suggest",false).putBoolean("nine",nine)
+            .putBoolean("learnWords",true).putBoolean("learnTwice",true).commit();
+        input(InputType.TYPE_CLASS_TEXT);
+        return ime.getSharedPreferences("learned",Context.MODE_PRIVATE);
+    }
+    @Test public void learnTwiceRequiresTwoManualChoicesOnBothLayouts(){
+        for(boolean nine:new boolean[]{false,true}){
+            SharedPreferences store=startTwoPicks(nine);
+            String keys=nine?"64426":"nihao";
+            if(nine)digits(keys);else spell(keys);
+            press("语燕  ·  空格");
+            if(nine)digits(keys);else spell(keys);
+            ime.reject=true;press("你好");ime.reject=false;press("你好");
+            assertTrue(store.getAll().isEmpty());
+            if(nine)digits("744");else spell("huifu");
+            press(nine?"是":"恢复");
+            assertTrue(store.getAll().isEmpty());
+            if(nine)digits(keys);else spell(keys);
+            press("你好");
+            assertEquals(keys+"\t你好\n",store.getString("words",""));
+            assertEquals(keys+"\tni'hao\t2\n",store.getString("readings",""));
+            store.edit().clear().commit();
+        }
+    }
+    @Test public void learnTwiceRestartsOnDifferentWordAndProtectsSavedPreference(){
+        SharedPreferences store=startTwoPicks(false);
+        for(String word:new String[]{"恢复","回复","恢复"}){
+            spell("huifu");press(word);assertTrue(store.getAll().isEmpty());
+        }
+        spell("huifu");press("恢复");
+        assertEquals("huifu\t恢复\n",store.getString("words",""));
+        spell("huifu");press("回复");
+        assertEquals("huifu\t恢复\n",store.getString("words",""));
+        spell("huifu");press("回复");
+        assertEquals("huifu\t回复\n",store.getString("words",""));
+    }
+    @Test public void learnTwiceDropsPendingOnSessionPrivacySettingsAndReset(){
+        SharedPreferences store=startTwoPicks(false);
+        SharedPreferences settings=ime.getSharedPreferences("settings",Context.MODE_PRIVATE);
+        spell("huifu");press("恢复");
+        input(InputType.TYPE_CLASS_TEXT);spell("huifu");press("恢复");
+        assertTrue(store.getAll().isEmpty());
+        press("隐私","隐私中");spell("huifu");press("恢复");
+        assertTrue(store.getAll().isEmpty());
+        settings.edit().putBoolean("learnTwice",false).commit();
+        settings.edit().putBoolean("learnTwice",true).commit();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        spell("huifu");press("恢复");assertTrue(store.getAll().isEmpty());
+        settings.edit().putInt("resetVersion",1).commit();
+        spell("huifu");press("恢复");assertTrue(store.getAll().isEmpty());
+        ime.info.imeOptions=EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+        input(InputType.TYPE_CLASS_TEXT);
+        for(int i=0;i<2;i++){spell("huifu");press("恢复");}
+        assertTrue(store.getAll().isEmpty());
+    }
+    @Test public void learnTwiceKeepsExplicitNamesAndPinsImmediate(){
+        SharedPreferences store=startTwoPicks(false);
+        spell("huifu");assertTrue(find(keyboard,"恢复").performLongClick());
+        assertEquals("恢复",ime.getSharedPreferences("pins",Context.MODE_PRIVATE).getString("26/huifu",""));
+        press("恢复");assertTrue(store.getAll().isEmpty());
+        spell("zhengmingjintianqugongsi");
+        press("改字","郑","记词","郑","明","记住这个词");
+        assertEquals("zhengming\t郑明\n",store.getString("words",""));
+        assertEquals("zhengming\tzheng'ming\t3\n",store.getString("readings",""));
+    }
+    @Test public void learnTwiceBoundedAndNeverSerializesPending(){
+        PersonalWords words=new PersonalWords();
+        for(int i=0;i<33;i++){
+            String a=""+(char)('a'+i/26),b=""+(char)('a'+i%26);
+            assertFalse(words.learnChoice(a+b,new Decoder.Word("语燕",a+"'"+b,0,2,false),true));
+        }
+        assertEquals("",words.save());assertEquals("",words.readings());
+        Decoder.Word first=new Decoder.Word("语燕","a'a",0,2,false);
+        assertFalse(words.learnChoice("aa",first,true));
+        words.clear();assertFalse(words.learnChoice("aa",first,true));
+        assertTrue(words.learnChoice("aa",first,true));
+        assertEquals("aa\t语燕\n",words.save());
+    }
+    @Test public void learnTwiceSwitchDefaultsOff(){
+        org.robolectric.android.controller.ActivityController<HomeActivity> home=
+                Robolectric.buildActivity(HomeActivity.class).setup();
+        try{
+            android.widget.Switch toggle=(android.widget.Switch)find(home.get().getWindow().getDecorView(),"选两次再记");
+            assertNotNull(toggle);assertFalse(toggle.isChecked());toggle.performClick();assertTrue(toggle.isChecked());
+            SharedPreferences settings=ime.getSharedPreferences("settings",Context.MODE_PRIVATE);
+            assertTrue(settings.getBoolean("learnTwice",false));assertFalse(settings.getBoolean("learnWords",false));
+        }finally{home.pause().stop().destroy();}
     }
     @Test public void boundedLearningCannotInjectUnavailableWords(){
         PersonalWords words=new PersonalWords();

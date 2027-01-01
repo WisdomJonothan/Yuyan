@@ -34,6 +34,13 @@ public class YuyanIME extends InputMethodService {
     private IdiomHints idioms;
     private int stripVersion;
     private PersonalWords learned;
+    private VoiceDraft voice;
+    private final SharedPreferences.OnSharedPreferenceChangeListener learningChanges=(settings,key)->{
+        if(learned!=null)learned.clearPending();
+        if(voice!=null && settings.getBoolean("private",false)){
+            discardVoice();readSettings();refresh();
+        }
+    };
     private Decoder.Word personal;
     private boolean suppressPersonal;
     private WordEditor editing;
@@ -85,6 +92,7 @@ public class YuyanIME extends InputMethodService {
     public void onCreate(){
         super.onCreate();
         prefs=getSharedPreferences("settings",MODE_PRIVATE);
+        prefs.registerOnSharedPreferenceChangeListener(learningChanges);
         pins=getSharedPreferences("pins",MODE_PRIVATE);
         loader.execute(()->{
             try{
@@ -120,7 +128,11 @@ public class YuyanIME extends InputMethodService {
             }
         });
     }
-    public void onDestroy(){dead=true;stopDelete();clearReselect();loader.shutdownNow();handler.removeCallbacksAndMessages(null);super.onDestroy();}
+    public void onDestroy(){
+        discardVoice();
+        prefs.unregisterOnSharedPreferenceChangeListener(learningChanges);learned=null;
+        dead=true;stopDelete();clearReselect();loader.shutdownNow();handler.removeCallbacksAndMessages(null);super.onDestroy();
+    }
     public boolean onEvaluateFullscreenMode(){return false;}
     private void loadLearning() {
         learned=null;
@@ -242,6 +254,7 @@ public class YuyanIME extends InputMethodService {
         if(!remember || incognito)if(model!=null)model.forget();
     }
     public View onCreateInputView(){
+        discardVoice();
         readSettings();
         shell=new LinearLayout(this);shell.setOrientation(LinearLayout.HORIZONTAL);
         shell.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
@@ -323,6 +336,7 @@ public class YuyanIME extends InputMethodService {
         if(strip!=null)strip.removeAllViews();
     }
     public void onStartInputView(EditorInfo info,boolean restarting){
+        discardVoice();
         super.onStartInputView(info,restarting);active=true;clearReselect();readSettings();refresh();
     }
     public void onFinishInputView(boolean finishing){active=false;learned=null;stopDelete();reset();super.onFinishInputView(finishing);}
@@ -352,6 +366,7 @@ public class YuyanIME extends InputMethodService {
         expectedSelection=start;
     }
     public boolean onKeyDown(int key,KeyEvent event){
+        if(voice!=null && key==KeyEvent.KEYCODE_BACK){discardVoice();refresh();return true;}
         dismissReselect();
         if(key==KeyEvent.KEYCODE_BACK && isInputViewShown() && (expanded||!code.isEmpty()||page!=TYPE&&!numeric)){
             if(expanded){expanded=false;repairs=null;editing=null;refresh();return true;}
@@ -361,6 +376,7 @@ public class YuyanIME extends InputMethodService {
     }
 
     private void reset(){
+        discardVoice();
         clearReselect();
         stripVersion++;
         code="";caret=0;filter="";previous="";choices.clear();expanded=false;
@@ -590,6 +606,7 @@ public class YuyanIME extends InputMethodService {
             if(incognito || secret || !choices.contains(word))return true;
             String k=pinKey();
             boolean pinned=word.text.equals(pins.getString(k,""));
+            if(learned!=null)learned.discardPending(code);
             if(pinned)pins.edit().remove(k).apply();
             else if(pins.contains(k)||pins.getAll().size()<500)pins.edit().putString(k,word.text).apply();
             else {Toast.makeText(this,"已置顶 500 条，请先取消部分置顶",Toast.LENGTH_SHORT).show();return true;}
@@ -600,6 +617,195 @@ public class YuyanIME extends InputMethodService {
     }
     // The only input to a continuation is the Han suffix committed by this
     // keyboard in the current field. No surrounding document text is read.
+
+    boolean voiceSupported(){return VoiceInput.TYPE!=null;}
+    boolean voiceAllowed(){return VoiceInput.granted(this);}
+    VoiceInput createVoice()throws ReflectiveOperationException{
+        return VoiceInput.TYPE.getConstructor(Context.class).newInstance(this);
+    }
+    private void openVoice(){
+        if(voice!=null||!ordinaryText()||!code.isEmpty()||getCurrentInputConnection()==null)return;
+        if(!voiceAllowed()){
+            try{VoiceInput.request(this);}
+            catch(ActivityNotFoundException e){Toast.makeText(this,"请在语燕应用中授权麦克风",Toast.LENGTH_SHORT).show();}
+            return;
+        }
+        try{
+            reset();
+            voice=new VoiceDraft(createVoice());
+            voice.listen(false);
+        }catch(ReflectiveOperationException|LinkageError e){
+            discardVoice();refresh();
+            Toast.makeText(this,"语音组件未能加载，请检查安装包",Toast.LENGTH_SHORT).show();
+        }
+    }
+    private void discardVoice(){
+        if(voice==null)return;
+        VoiceDraft old=voice;voice=null;
+        old.close();
+        if(strip!=null)strip.removeAllViews();
+        if(body!=null)body.removeAllViews();
+    }
+    @Override public void onWindowHidden(){
+        discardVoice();
+        super.onWindowHidden();
+    }
+    private final class VoiceDraft {
+        final EditorInfo editor=getCurrentInputEditorInfo();
+        final VoiceInput input;
+        final ArrayDeque<String> history=new ArrayDeque<>();
+        final Runnable tick=this::advance;
+        String draft="",hint="",partial="";
+        TextView display,note;
+        long started;
+        boolean listening,editingVoice,finishing;
+        int generation;
+        VoiceDraft(VoiceInput input){this.input=input;}
+        boolean current(){
+            if(voice!=this)return false;
+            if(ordinaryText()&&editor==getCurrentInputEditorInfo()&&getCurrentInputConnection()!=null)return true;
+            discardVoice();refresh();return false;
+        }
+        void close(){
+            generation++;
+            handler.removeCallbacks(tick);
+            history.clear();draft=partial=hint="";
+            if(display!=null)display.setText("");
+            if(note!=null)note.setText("");
+            input.close();
+        }
+        void advance(){
+            if(!current()||!listening||finishing)return;
+            long elapsed=(SystemClock.elapsedRealtime()-started)/1000;
+            if(elapsed>=30){stop();return;}
+            hint=(editingVoice?"请说修改指令":"正在听写")+"   "+elapsed+" / 30 秒";
+            if(note!=null)note.setText(hint);
+            handler.postDelayed(tick,500);
+        }
+        void listen(boolean edit){
+            if(!current()||listening||!voiceAllowed()||edit&&draft.isEmpty())return;
+            int id=++generation;
+            editingVoice=edit;listening=true;finishing=false;started=0;
+            hint="正在准备本机模型…";partial="";
+            refresh();
+            input.start(new VoiceInput.Listener(){
+                boolean live(){return generation==id && listening && current();}
+                public void started(){
+                    if(!live()||finishing)return;
+                    started=SystemClock.elapsedRealtime();advance();refresh();
+                }
+                public void partial(String s){
+                    if(!live()||finishing)return;
+                    partial=VoiceText.compact(s);showDraft();
+                }
+                public void complete(String s){if(live())receive(s,null);}
+                public void error(String reason){if(live())receive("",reason);}
+            });
+        }
+        void stop(){
+            if(!current()||!listening||finishing||started==0)return;
+            handler.removeCallbacks(tick);finishing=true;
+            hint="正在整理…";input.finish();refresh();
+        }
+        void change(String text){
+            if(text.equals(draft))return;
+            if(history.size()==12)history.removeFirst();
+            history.addLast(draft);draft=text;
+        }
+        void receive(String s,String error){
+            handler.removeCallbacks(tick);
+            listening=false;partial="";
+            String heard=VoiceText.compact(s);
+            if(error!=null)hint=error;
+            else if(heard.isEmpty())hint="没听清，请重试";
+            else if(editingVoice){
+                String result=VoiceText.edit(draft,heard);
+                if(result==null)hint="未改动 · 听到「"+heard+"」";
+                else if(result.length()>2000)hint="草稿已满，保留原文";
+                else if(result.isEmpty())hint="未清空整段，请手动清空";
+                else{change(result);hint="已按指令修改，可撤销";}
+            }else{
+                String prefix=draft.isEmpty()?"":draft+"\n";
+                String cleaned=VoiceText.dictate(heard);
+                if(prefix.length()+Math.max(heard.length(),cleaned.length())>2000)hint="草稿最多 2000 字，请先上屏";
+                else{
+                    change(prefix+heard);
+                    if(!cleaned.isEmpty())change(prefix+cleaned);
+                    hint=cleaned.equals(heard)?"请核对姓名、时间和数字":"已整理，撤销可看原话";
+                }
+            }
+            refresh();
+        }
+        void submit(){
+            if(!current()||listening||draft.isEmpty())return;
+            // Deliberately bypass the personalization, context and clipboard paths.
+            InputConnection c=getCurrentInputConnection();
+            if(c==null||!c.commitText(draft,1)){hint="上屏失败，草稿已保留";refresh();return;}
+            discardVoice();refresh();
+        }
+        void command(LinearLayout bar,String label,int color,Runnable action){
+            int version=stripVersion;
+            key(bar,label,1,16,color,()->{
+                if(version==stripVersion && current())action.run();
+            });
+        }
+        void header(int h,int rowHeight){
+            LinearLayout title=row(strip,h);
+            TextView name=button("离线语音",15,accent,bg,()->{});name.setClickable(false);
+            name.setTypeface(Typeface.DEFAULT_BOLD);
+            title.addView(name,new LinearLayout.LayoutParams(0,-1,2));
+            command(title,draft.isEmpty()?"返回键盘":"放弃草稿",bg,()->{discardVoice();refresh();});
+            note=button(hint,15,ink,mint,()->{});note.setClickable(false);
+            note.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            strip.addView(note,new LinearLayout.LayoutParams(-1,dp(rowHeight)));
+        }
+        void showDraft(){
+            if(display==null)return;
+            String text=draft;
+            if(!partial.isEmpty())text+=(text.isEmpty()?"":"\n")+(editingVoice?"指令 · ":"")+partial;
+            display.setText(text);
+            display.setHint("试试说「通知小明，小是黄晓明的晓」");
+            if(listening)display.post(()->{
+                if(voice==this && display.getLayout()!=null)
+                    display.scrollTo(0,Math.max(0,display.getLayout().getHeight()-display.getHeight()+display.getPaddingTop()+display.getPaddingBottom()));
+            });
+        }
+        void panel(){
+            display=new TextView(YuyanIME.this);
+            display.setTextColor(ink);display.setHintTextColor(quiet);display.setTextSize(landscape?16:19);
+            display.setPadding(dp(14),dp(9),dp(14),dp(9));display.setLineSpacing(dp(3),1);
+            display.setBackground(fill(normal,12));display.setVerticalScrollBarEnabled(true);
+            display.setMovementMethod(android.text.method.ScrollingMovementMethod.getInstance());
+            display.setSaveEnabled(false);
+            body.addView(display,new LinearLayout.LayoutParams(-1,dp(keyHeight*2)));
+            showDraft();
+            LinearLayout tools=row(body,keyHeight),actions=row(body,keyHeight);
+            if(listening){
+                String help=editingVoice?"例如「把三点改成四点」":"全程在本机识别 · 核对后再上屏";
+                TextView prompt=key(tools,help,1,14,bg,()->{});prompt.setClickable(false);
+                command(actions,"取消本段",aux,this::cancel);
+                if(started!=0&&!finishing){
+                    command(actions,editingVoice?"结束指令":"结束听写",actionKey,this::stop);
+                }
+                return;
+            }
+            if(!history.isEmpty())command(tools,"撤销",aux,()->{
+                draft=history.removeLast();hint="已撤销";refresh();
+            });
+            if(!draft.isEmpty()){
+                command(tools,"说修改指令",mint,()->listen(true));
+                command(tools,"清空",aux,()->{change("");hint="已清空，可撤销";refresh();});
+            }
+            command(actions,draft.isEmpty()?"开始听写":"继续听写",draft.isEmpty()?actionKey:normal,()->listen(false));
+            if(!draft.isEmpty())command(actions,"上屏",actionKey,this::submit);
+        }
+        void cancel(){
+            if(!listening)return;
+            generation++;listening=false;partial="";
+            handler.removeCallbacks(tick);
+            input.finish();hint="已取消本段";refresh();
+        }
+    }
     private boolean ordinaryText(){
         if(dead || !active || !chinese || page!=TYPE || incognito || secret || numeric ||
                 prefs.getBoolean("private",false))return false;
@@ -759,6 +965,7 @@ public class YuyanIME extends InputMethodService {
         strip.removeAllViews();choices.clear();jumps=null;personal=null;
         // Keep the key rows in one place as composition starts and ends.
         int header=landscape?28:36, height=landscape?40:48;
+        if(voice!=null){voice.header(header,height);return;}
         if(page==SKINS){
             LinearLayout title=row(strip,header);
             TextView name=button("键盘皮肤",16,ink,bg,()->{});
@@ -887,6 +1094,11 @@ public class YuyanIME extends InputMethodService {
             LinearLayout line=row(strip,height);
             if(!secret){
                 plain(line,nine?"26 键":"九键",this::flipLayout);
+                if(voiceSupported()&&ordinaryText()){
+                    int version=stripVersion;
+                    key(line,"听写",1,15,mint,()->{if(version==stripVersion)openVoice();})
+                        .setContentDescription("听写，点按开始本机录音");
+                }
                 plain(line,"表情",()->openPage(EMOJI));plain(line,"编辑",()->openPage(EDIT));
                 plain(line,"皮肤",()->openPage(SKINS));
                 plain(line,incognito?"隐私中":"隐私",()->{
@@ -921,7 +1133,11 @@ public class YuyanIME extends InputMethodService {
                 w.text.length()<=6 && code.indexOf('\'')<0 && !w.text.equals(pins.getString(pinKey(),"")) &&
                 (model.lexical(code,w)||(terms!=null&&terms.lexical(code,w,termMask)));
         if(eligible && remember)model.remember(code,w.text);
-        if(eligible && w.text.length()>=2 && learningActive() && learned.learn(code,w))saveWords();
+        if(eligible && w.text.length()>=2 && learningActive()){
+            boolean twice=prefs.getBoolean("learnTwice",false);
+            if(twice&&!ordinaryText())learned.clearPending();
+            else if(learned.learnChoice(code,w,twice))saveWords();
+        }else if(manual && learned!=null)learned.discardPending(code);
         clearRepairs();consumePrefix(w.used);
         boolean was=expanded;expanded=false;drawStrip();if(was)drawKeys();
         return true;
@@ -1100,6 +1316,7 @@ public class YuyanIME extends InputMethodService {
     private void drawKeys(){
         if(body==null)return;
         stopDelete();body.removeAllViews();
+        if(voice!=null){voice.panel();return;}
         if(expanded){expandedKeys();return;}
         if(page==TYPE){if(nine&&chinese&&!secret)pad();else letters();bottom();return;}
         if(page==NUM){numbers();return;}

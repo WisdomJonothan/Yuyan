@@ -1,0 +1,15 @@
+语燕安卓离线语音版
+
+Vosk Android 0.3.75 and vosk-model-small-cn-0.22
+Copyright Alpha Cephei and contributors
+https://github.com/alphacep/vosk-api
+https://alphacephei.com/vosk/models
+
+Java Native Access (JNA) 5.18.1
+Copyright JNA contributors
+https://github.com/java-native-access/jna
+This distribution uses the Apache License option for JNA.
+
+These components are distributed under the Apache License, Version 2.0.
+See the accompanying Apache-2.0.txt. The current APK includes the model
+as compressed assets and the Vosk and JNA runtimes for Android.

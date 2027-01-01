@@ -8,7 +8,7 @@
 
 ## 打开工程
 
-- 下载 [0.1.13 源码与词库](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.13/Yuyan-0.1.13-iOS-Source.zip)。解压后，在 Mac 的 Xcode 中打开 `Yuyan-iOS/Yuyan.xcodeproj`。词库已随包提供，无需安装 Ollama、CocoaPods 或 Python。
+- 下载 [0.1.14 源码与词库](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.14/Yuyan-0.1.14-iOS-Source.zip)。解压后，在 Mac 的 Xcode 中打开 `Yuyan-iOS/Yuyan.xcodeproj`。词库已随包提供，无需安装 Ollama、CocoaPods 或 Python。
 - 从 [Git 仓库](https://github.com/WisdomJonothan/Yuyan) 构建时，在仓库根目录用 Python 3.10 以上执行 `python3 scripts/ios.py`，再打开 `mobile/ios/Yuyan.xcodeproj`。首次生成会获取校验过的词典。修改数据后可加 `--rebuild` 重新编译词库，加 `--zip` 制作源码包。
 
 ## 编译、签名和试打
@@ -19,7 +19,17 @@
 4. 点击上方的九键或 26 键切换布局。按 ⌄ 展开候选，长按删除可连续退格。点击「中」切换英文，双击上档键锁定大写。
 5. 在键盘设置里切换隐私模式、联想和高度。词库读入失败时仍可输入英文和数字。系统会在安全输入框或禁用第三方键盘的应用中切回系统键盘。[Apple 键盘扩展说明](https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/CustomKeyboard.html)
 
-0.1.13 可在键盘「设置」里选择跟随系统、浅色、深色、青瓷、暮紫、云岫、星湾、丹阙、星轨、竹笺或烟汀。皮肤只存到键盘扩展。九键输入 64426 后依次点 ni 和 hao，可继续打 62。点 ↶ 撤销最后一个音节，点输入串回到末尾。26 键也能分词。输入过程中滑动空格或点拼音条里的左右箭头可以移动拼音光标。长按删除键删到待选拼音开头会停下。没有待选拼音时滑动空格移动正文光标。安卓的 TSV 快捷短语交换暂未移植到 iOS。
+0.1.14 可在键盘「设置」里选择跟随系统、浅色、深色、青瓷、暮紫、云岫、星湾、丹阙、星轨、竹笺或烟汀。皮肤只存到键盘扩展。九键输入 64426 后依次点 ni 和 hao，可继续打 62。点 ↶ 撤销最后一个音节，点输入串回到末尾。26 键也能分词。输入过程中滑动空格或点拼音条里的左右箭头可以移动拼音光标。长按删除键删到待选拼音开头会停下。没有待选拼音时滑动空格移动正文光标。安卓的 TSV 快捷短语交换暂未移植到 iOS。
+
+## 续写成语和俗语
+
+在普通中文输入框中开启「联想」，用语燕选出「画龙」，点「续 点睛」即可补齐后两字。也可以继续打 `dianj` 或九键 `34265` 再点续写。空格仍选普通首候选，没有待选码时仍输入空格。
+
+有多个可能的结尾时，先输入后半段的全拼开头或对应九键数字。例如输入「一石」后，打 `er` 或 `37` 可把范围缩小到「续 二鸟」。锁定读音、在拼音中间编辑或纠错时会隐藏续写。点击「×」可清空当前输入和联想。
+
+点错后用退格逐字删除。长按退格到刚才续写的字数时会停下。若点选前输入过拼音或数字，还可点「恢复拼音」或「恢复按键」重新选词。键盘按自己发出的退格次数判断，无法确认编辑器实际删了几个字。恢复前请核对正文，恢复操作只放回待选码。
+
+续写只匹配该输入框内由语燕连续上屏的最近 16 个汉字。超过 30 秒、插入标点、移动正文光标、切换输入框或收起键盘会结束联想。隐私模式、关闭联想或安全输入框中不提供续写与按键恢复。键盘不读取宿主正文，无法识别应用未通知键盘的编辑和光标变化。
 
 ## 在句中记词和修改多处
 
@@ -51,7 +61,7 @@ c++ -O2 -std=c++17 mobile/tests/IOSDecoder.cpp -o out/ios-decoder
 out/ios-decoder mobile/ios/Resources tests/typing.tsv tests/holdout.tsv
 ```
 
-真机验证应覆盖竖屏、横屏、应用切换、低内存恢复、第三方键盘禁用场景、连续删除和联想开关。可通过系统的键盘列表移除语燕或卸载引导应用。
+真机验证应覆盖竖屏、横屏、应用切换、低内存恢复、第三方键盘禁用场景、连续删除和联想开关。在不同编辑器中试验两种布局的续写、按键恢复、移动光标和等待 30 秒后提示消失。可通过系统的键盘列表移除语燕或卸载引导应用。
 
 来源、许可和致谢见应用内「开源许可与致谢」、源码包的 `Resources/NOTICE.txt` 和 `Resources/LICENSE.txt`。[Apple 开发与签名指南](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices)
 

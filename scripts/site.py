@@ -22,13 +22,15 @@ def build(dest):
             shutil.copyfile(ROOT / directory / name, dest / name)
     text = (ROOT / "src/Program.cs").read_text("utf8")
     version = re.search(r'const string Version\s*=\s*"(\d+\.\d+\.\d+)"', text)[1]
-    data = {"version": version}
+    manifest = (ROOT / "mobile/android/AndroidManifest.xml").read_text("utf8")
+    mobile = re.search(r'android:versionName="(\d+\.\d+\.\d+)"', manifest)[1]
+    data = {"version": mobile, "windowsVersion": version}
     for key, name in [("phrases", "chat"), ("hints", "qwen-context"), ("initials", "initials")]:
         data[key] = (ROOT / "data" / (name+".tsv")).read_text("utf8").strip()
     (dest / "words.js").write_text("const YUYAN=" + json.dumps(data, ensure_ascii=False) + ";\n",
                                    encoding="utf8", newline="\n")
     (dest / ".nojekyll").touch()
-    print("Yuyan", version, len(data["phrases"].splitlines()), "phrases", dest)
+    print("Yuyan", mobile, "Windows", version, len(data["phrases"].splitlines()), "phrases", dest)
 
 
 if __name__ == "__main__":

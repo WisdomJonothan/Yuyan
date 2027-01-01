@@ -1,5 +1,6 @@
 #include "../ios/Editing.hpp"
 #include "../ios/Chat.hpp"
+#include "../ios/Idioms.hpp"
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -90,6 +91,78 @@ static Text checkSentenceModel(){
     check(model.gapScore("一丁")==-.59375 && model.gap(1,1,0x4e00,0x4e01,2)==-.59375,
           "gap uses both sides of the target");
     return fixture;
+}
+static void checkIdioms(Decoder &decoder,View table){
+    Idioms hints;
+    hints.load("画龙点睛\thua'long'dian'jing\r\n画龙点睛\thua'long'dian'jing\n"
+               "点睛之笔\tdian'jing'zhi'bi\n龙点头\tlong'dian'tou\n"
+               "一心一意\tyi'xin'yi'yi\n一心一德\tyi'xin'yi'de\n"
+               "一步登天\tyi'bu'deng'tian\n一步到位\tyi'bu'dao'wei\n"
+               "知己知彼百战不殆\tzhi'ji'zhi'bi'bai'zhan'bu'dai\n"
+               "无效数据\twu'xiao\n无效词\twu'xiao'1\n无效！\twu'xiao'ya\n"
+               "无效长\twu'xiao'abcdefg\n无效尾\twu'xiao'wei'\n无效空\twu''kong");
+    auto expect=[&](View previous,View code,View expected){
+        check(hints.suffix(previous,code)==expected,"idiom "+Text(previous)+" + "+Text(code));
+    };
+    expect("画","","");expect("画龙","","点睛");expect("画，龙","","");
+    expect("这就是画龙点","","睛");expect("画龙点","t","");expect("画龙点睛","","");
+    expect("画龙","dj","");expect("画龙","di'an","");expect("画龙","dianjinga","");
+    expect("一步","","");expect("一步","d","");expect("一步","3","");
+    expect("一步","33","登天");expect("一步","32","到位");expect("一步","35","");
+    expect("一心","yi","");expect("一心","yiy","一意");expect("无效","","");
+    expect("知己","","");expect("知己","z","");expect("知己","zh","知彼百战不殆");
+    expect("知己知彼","","百战不殆");
+
+    hints.load(table);
+    std::istringstream rows{Text(table)};
+    size_t tested=0;
+    for(Text line;std::getline(rows,line);){
+        if(!line.empty() && line.back()=='\r')line.pop_back();
+        auto tab=line.find('\t');
+        check(tab!=Text::npos && tab>=9 && tab<=48,"bundled idiom format");
+        Text text=line.substr(0,tab),prefix=text.substr(0,tab-3),last=line.substr(line.rfind('\'')+1);
+        for(auto code:{Text(),last,Decoder::digits(last)}){
+            Text result=hints.suffix(prefix,code);
+            check(result.empty() || prefix+result==text,"no spurious suffix for "+text);
+            if(!result.empty())++tested;
+        }
+    }
+    check(tested>2000,"coverage of bundled idioms");
+    for(bool nine:{false,true}){
+        RecentInput context;
+        Composition draft;
+        context.append("我们今天来画",10);
+        context.append("龙",11);
+        check(context.previous()=="天来画龙" && context.offer(hints,draft,true)=="点睛","committed prefix");
+        Text code=nine?Decoder::digits("dianj"):Text("dianj");
+        for(char ch:code)check(draft.insert(ch),"enter idiom prefix");
+        auto normal=decoder.lookup(code,{},context.previous());
+        check(!normal.empty() && context.offer(hints,draft,true)=="点睛","independent continuation");
+        check(decoder.lookup(code,{},context.previous()).front().text==normal.front().text,"ordinary Space unchanged");
+        check(context.offer(hints,draft,false).empty(),"disabled or private");
+        draft.move(-1);check(context.offer(hints,draft,true).empty(),"middle of spelling");
+        draft.move(1);check(draft.pin("dian") && context.offer(hints,draft,true).empty(),"locked reading");
+        draft.undo();check(context.offer(hints,draft,true)=="点睛","unlock reading");
+        context.append("点睛",12);context.trackTail(2,draft.code);draft.clear();
+        check(!context.backspace() && !context.restore(draft),"one backspace too few");
+        check(context.backspace() && context.restore(draft) && draft.code==code && draft.cursor==code.size(),
+              "stop repeat and optionally restore keys");
+        check(context.empty() && !context.restore(draft),"one restoration only");
+        context.append("画",20);context.append("，",21);context.append("龙",22);
+        check(context.offer(hints,draft,true).empty(),"punctuation ends context");
+        context.append("画",30);context.append("龙",61);
+        check(context.offer(hints,draft,true).empty(),"no cross-timeout match");
+        context.append("画龙",62);context.expire(92);
+        check(context.empty(),"stale button expires");
+        context.append("画龙",93);context.append("点睛",94);context.trackTail(2,code);
+        context.backspace();context.backspace();context.expire(90);
+        check(context.empty(),"clock reversal clears pending restoration");
+        context.append("画龙",95);context.append("点睛",96);context.trackTail(2,code);
+        context.backspace();context.clear();
+        check(!context.backspace() && !context.canRestore(),"field change cancels undo");
+        decoder.clearPath();
+    }
+    std::cout<<tested<<" iOS idiom continuations checked\n";
 }
 static void checkChat(View table){
     Chat shipped;shipped.load(table);
@@ -723,7 +796,8 @@ int main(int argc,char **argv) {
     try{d.loadTriples(language);}
     catch(const std::runtime_error &){invalid=true;}
     check(invalid,"reject a table of the wrong kind");
-    checkChat(load(dir+"chat.tsv"));checkTerms(d,load(dir+"terms.tsv"));checkLearning();checkRevisions(d);
+    checkIdioms(d,load(dir+"idioms.tsv"));checkChat(load(dir+"chat.tsv"));
+    checkTerms(d,load(dir+"terms.tsv"));checkLearning();checkRevisions(d);
     Chat chat;chat.load(load(dir+"chat.tsv"));
     for(bool nine:{false,true}){
         Text py="wanshangyiqichif";

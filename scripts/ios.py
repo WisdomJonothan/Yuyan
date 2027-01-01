@@ -10,8 +10,8 @@ from xml.etree import ElementTree
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 ROOT=Path(__file__).resolve().parents[1]
-VERSION="0.1.13"
-BUILD=12
+VERSION="0.1.14"
+BUILD=13
 IOS=ROOT/"mobile/ios"
 RES=IOS/"Resources"
 ASSETS={
@@ -24,6 +24,7 @@ ASSETS={
     "symbols.tsv":"data/symbols.tsv",
     "terms.tsv":"data/terms.tsv",
     "chat.tsv":"data/chat.tsv",
+    "idioms.tsv":"data/idioms.tsv",
     "gap.bin":"data/gap.bin",
     "usage.bin":"data/usage.bin",
     "pairs.bin":"data/pairs.bin",
@@ -36,7 +37,7 @@ ASSETS={
     "NOTICE.txt":"NOTICE.md",
 }
 PROJECT=[
-    "Chat.hpp",
+    "Chat.hpp","Idioms.hpp",
     "App.m","App-Info.plist","Keyboard.mm","Keyboard-Info.plist","Decoder.hpp","Editing.hpp","SentenceModel.hpp","PrivacyInfo.xcprivacy",
     "Assets.xcassets/Contents.json","Assets.xcassets/AppIcon.appiconset/Contents.json",
     "Assets.xcassets/AppIcon.appiconset/Icon.png","Assets.xcassets/Swallow.imageset/Contents.json",
@@ -139,7 +140,7 @@ def verify():
     usage=(RES/"usage.bin").read_bytes()
     if len(usage)<8 or usage[:4]!=b"YYU1" or len(usage)!=8+9*struct.unpack_from("<I",usage,4)[0]:
         raise ValueError("Invalid usage table")
-    for name in ("usage.bin","gap.bin","chat.tsv"):
+    for name in ("usage.bin","gap.bin","chat.tsv","idioms.tsv"):
         if (RES/name).read_bytes()!=(ROOT/ASSETS[name]).read_bytes():
             raise ValueError("Stale resource: "+name)
     if pairs!=(ROOT/ASSETS["association.bin"]).read_bytes() or len(pairs)!=8+2560*2560//2 or \

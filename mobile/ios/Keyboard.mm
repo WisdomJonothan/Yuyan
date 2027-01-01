@@ -2,6 +2,7 @@
 #import <dispatch/dispatch.h>
 #include "Editing.hpp"
 #include "Chat.hpp"
+#include "Idioms.hpp"
 #include <memory>
 
 static NSString *stringOf(const std::string &s) {
@@ -431,6 +432,10 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     yuyan::Composition _draft;
     yuyan::Terminology _terms;
     yuyan::Chat _chat;
+    yuyan::Idioms _idioms;
+    yuyan::RecentInput _context;
+    NSTimer *_expiry;
+    BOOL _writing,_continuation;
     std::vector<yuyan::Text> _shortcuts;
     BOOL _noChat;
     NSInteger _chatVersion;
@@ -443,7 +448,6 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     BOOL _linkEdits,_marking,_saved,_ordinary;
     unsigned _groups;
     BOOL _learning,_pair,_prior,_fromPage,_confirmForget;
-    std::string _previous;
     UIStackView *_strip,*_body;
     YYLandscape *_scene;
     NSArray<UIImage *> *_capImages;
@@ -522,6 +526,8 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     if(terms.length)_terms.load(yuyan::View(static_cast<const char *>(terms.bytes),terms.length));
     NSData *chat=asset(@"chat.tsv");
     if(chat.length)_chat.load(yuyan::View(static_cast<const char *>(chat.bytes),chat.length));
+    NSData *idioms=asset(@"idioms.tsv");
+    if(idioms.length)_idioms.load(yuyan::View(static_cast<const char *>(idioms.bytes),idioms.length));
     if(validDictionary) {
         auto bytes=[](NSData *d){return yuyan::View(static_cast<const char *>(d.bytes),d.length);};
         try {
@@ -610,6 +616,17 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     });
     return nil;
 }
+- (void)clearContext {
+    [_expiry invalidate];_expiry=nil;_context.clear();
+}
+- (void)endAssociation {
+    if(_context.empty())return;
+    [self clearContext];[self renderStrip];
+}
+- (void)selectionDidChange:(id<UITextInput>)input {
+    [super selectionDidChange:input];
+    if(!_writing)[self endAssociation];
+}
 - (void)textDidChange:(id<UITextInput>)input {
     [super textDidChange:input];
     if(!self.isViewLoaded || !_height)return;
@@ -617,6 +634,7 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     if((document!=_document && ![document isEqualToString:_document]) ||
        self.textDocumentProxy.keyboardType!=_fieldType ||
        self.textDocumentProxy.isSecureTextEntry!=_sensitive) [self startField];
+    else if(!_writing)[self endAssociation];
 }
 - (void)startField {
     [self reset];
@@ -658,7 +676,7 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     _pageStart=0;
     _shortcuts.clear();
     _ordinary=NO;_suggestion={};
-    _draft.clear(); _previous.clear(); _choices.clear(); _sounds.clear();
+    _draft.clear(); [self clearContext]; _choices.clear(); _sounds.clear();
     if(_decoder)_decoder->clearPath();
     if(_page==YYExpand)_page=YYType;
 }
@@ -789,7 +807,7 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
             [self updateCursor];
             return;
         }
-        _previous.clear();
+        [self clearContext];
         [self.textDocumentProxy adjustTextPositionByCharacterOffset:x<0?-1:1];
         [self renderStrip];
     }
@@ -1034,7 +1052,7 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     BOOL compact=_capImages && _page==YYType && _draft.code.empty();
     CGFloat width=[label sizeWithAttributes:@{NSFontAttributeName:b.titleLabel.font}].width+(compact?9:20);
     CGFloat target=[act hasPrefix:@"char:"]?35:MAX(compact?36:40,ceil(width));
-    if(!_shortcuts.empty()){
+    if(!_shortcuts.empty() && !_draft.code.empty()){
         if([act isEqualToString:@"end"])target=std::min<CGFloat>(target,82);
         if([act hasPrefix:@"chat:"]){
             CGFloat room=(MAX(320,self.view.bounds.size.width)-145)/_shortcuts.size();
@@ -1085,19 +1103,33 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     return _document && _page==YYType && !_private && !_sensitive && !_noChat && !_ordinary &&
            !_revision.active() && _suggestion.text.empty() && !self.textDocumentProxy.isSecureTextEntry;
 }
+- (BOOL)canAssociate {
+    return _decoder && !_noSuggestions && !_latin && !_private && !_sensitive &&
+           _fieldType==UIKeyboardTypeDefault && _document &&
+           self.textDocumentProxy.keyboardType==_fieldType && !self.textDocumentProxy.isSecureTextEntry &&
+           [_document isEqualToString:self.textDocumentProxy.documentIdentifier.UUIDString];
+}
+- (yuyan::Text)idiomOffer {
+    _context.expire(NSDate.timeIntervalSinceReferenceDate);
+    BOOL allowed=!_context.empty() && _page==YYType && !_ordinary && !_revision.active() &&
+                 _suggestion.text.empty() && [self canAssociate];
+    return _context.offer(_idioms,_draft,allowed);
+}
+- (void)shortcut:(size_t)i inRow:(UIStackView *)line {
+    NSString *title=stringOf(_shortcuts[i]);
+    UIButton *b=[self chip:line text:[@"续 " stringByAppendingString:title] action:[NSString stringWithFormat:@"chat:%zu",i]
+                   primary:NO size:_draft.code.empty()?18:14];
+    b.tag=-_chatVersion;
+    b.accessibilityLabel=[(_continuation?@"续写，":@"常用短句，") stringByAppendingString:title];
+    b.accessibilityHint=_continuation?@"点选只输入后面的字":@"点选输入整句";
+}
 - (void)renderPreedit {
     UIStackView *line=[self scrollRow:33];
     if(_page==YYExpand)[self chip:line text:@"" action:@"globe" primary:NO size:15];
     [self chip:line text:@"×" action:@"clear" primary:NO size:19];
     if(!_shortcuts.empty()){
         _reading=[self chip:line text:[self reading] action:@"end" primary:NO size:14];
-        for(size_t i=0;i<_shortcuts.size();++i){
-            NSString *title=stringOf(_shortcuts[i]);
-            UIButton *b=[self chip:line text:[@"续 " stringByAppendingString:title] action:[NSString stringWithFormat:@"chat:%zu",i] primary:NO size:14];
-            b.tag=-_chatVersion;
-            b.accessibilityLabel=[@"常用短句，" stringByAppendingString:title];
-            b.accessibilityHint=@"点选输入整句";
-        }
+        for(size_t i=0;i<_shortcuts.size();++i)[self shortcut:i inRow:line];
     }
     if(!_suggestion.text.empty() && !_revision.pending()){
         UIButton *b=[self chip:line text:@"已学 · 还原" action:@"ordinary" primary:_suggestion.first size:14];
@@ -1178,10 +1210,13 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
 }
 - (void)renderOptions {
     ++_chatVersion;
-    _shortcuts=_chat.matches(_draft,[self canSuggestChat],_choices.empty()?yuyan::View{}:yuyan::View(_choices.front().text),_decoder.get());
+    auto tail=[self idiomOffer];
+    _continuation=!tail.empty();
+    if(_continuation)_shortcuts={std::move(tail)};
+    else _shortcuts=_chat.matches(_draft,[self canSuggestChat],_choices.empty()?yuyan::View{}:yuyan::View(_choices.front().text),_decoder.get());
     // Leave the spelling, clear and revision controls reachable. Offer a
     // continuation only when the complete text can be checked at a glance.
-    if(_shortcuts.size()==1 && _draft.code.size()>=7){
+    if(_shortcuts.size()==1 && (_continuation || _draft.code.size()>=7)){
         NSString *title=[@"续 " stringByAppendingString:stringOf(_shortcuts.front())];
         CGFloat width=[title sizeWithAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:14]}].width;
         if(ceil(width)+20>self.view.bounds.size.width-195)_shortcuts.clear();
@@ -1214,6 +1249,9 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
 }
 - (void)renderStrip {
     [self.view setNeedsLayout];
+    ++_chatVersion;
+    _context.expire(NSDate.timeIntervalSinceReferenceDate);
+    if(!_context.empty() && ![self canAssociate])[self clearContext];
     _reading=nil;
     clearStack(_strip);
     _choices.clear();
@@ -1225,7 +1263,7 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     if(!_draft.code.empty() && _decoder) {
         try {
             if(_page==YYRevise && _revision.active()){[self renderRevisionStrip];return;}
-            _choices=_decoder->lookup(_draft.code,_draft.locked,_previous,(int)_hour,!_private);
+            _choices=_decoder->lookup(_draft.code,_draft.locked,_context.previous(),(int)_hour,!_private);
             _terms.apply(*_decoder,_draft.code,_draft.locked,_groups,_choices);
             BOOL personalize=[self canLearn] && !_ordinary && !_revision.pending();
             // Respect a deliberate selection of the unmodified sentence,
@@ -1267,11 +1305,26 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
         [self chip:line text:@"收起" action:@"hide" primary:NO size:15];
     }else{
         UIStackView *line=[self scrollRow:42];
-        if(!_previous.empty() && _decoder && !_private && !_noSuggestions) {
-            auto links=_decoder->after(_previous);
-            if(!links.empty()){
+        if(_page==YYType && _context.canRestore()){
+            [self chip:line text:@"×" action:@"clear" primary:NO size:18];
+            UIButton *b=[self chip:line text:_nine?@"恢复按键":@"恢复拼音" action:@"restoreKeys" primary:YES size:16];
+            b.tag=-_chatVersion;
+            b.accessibilityHint=@"恢复续写前的按键，不更改正文";
+            return;
+        }
+        if(_page==YYType && !_context.previous().empty()) {
+            auto tail=[self idiomOffer];
+            auto links=_decoder->after(_context.previous());
+            if(!links.empty() || !tail.empty()){
                 [self chip:line text:@"×" action:@"clear" primary:NO size:18];
-                for(auto &item:links)[self chip:line text:stringOf(item) action:[@"link:" stringByAppendingString:stringOf(item)] primary:NO size:18];
+                if(!tail.empty()){
+                    _continuation=YES;_shortcuts={tail};
+                    [self shortcut:0 inRow:line];
+                }
+                for(auto &item:links)if(item!=tail){
+                    UIButton *b=[self chip:line text:stringOf(item) action:[@"link:" stringByAppendingString:stringOf(item)] primary:NO size:18];
+                    b.tag=-_chatVersion;
+                }
                 return;
             }
         }
@@ -1307,17 +1360,24 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
 
 - (void)insert:(NSString *)value associate:(BOOL)associate {
     if(!value.length)return;
-    if(associate && !_private && !_sensitive && !_noSuggestions) {
-        for(NSUInteger i=0;i<value.length;++i) {
-            unichar ch=[value characterAtIndex:i];
-            if(ch<0x3400 || ch>0x9fff){associate=NO;break;}
-        }
-        if(associate) {
-            _previous+=value.UTF8String;
-            if(_previous.size()>12)_previous.erase(0,_previous.size()-12);
-        }else _previous.clear();
-    }else _previous.clear();
+    NSString *document=_document;
+    _writing=YES;
     [self.textDocumentProxy insertText:value];
+    _writing=NO;
+    if(!associate || ![document isEqualToString:_document] || ![self canAssociate]){
+        [self clearContext];return;
+    }
+    _context.append(value.UTF8String,NSDate.timeIntervalSinceReferenceDate);
+    if(_context.empty()){[self clearContext];return;}
+    if(_expiry)_expiry.fireDate=[NSDate dateWithTimeIntervalSinceNow:yuyan::RecentInput::lifetime];
+    else {
+        __weak YuyanKeyboard *weakSelf=self;
+        _expiry=[NSTimer scheduledTimerWithTimeInterval:yuyan::RecentInput::lifetime repeats:NO block:^(NSTimer *timer){
+            YuyanKeyboard *keyboard=weakSelf;
+            if(!keyboard || keyboard->_expiry!=timer)return;
+            keyboard->_expiry=nil;[keyboard endAssociation];
+        }];
+    }
 }
 - (void)choose:(size_t)i tapped:(BOOL)manual {
     if(i>=_choices.size())return;
@@ -1347,27 +1407,35 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
     while(!_draft.code.empty() && !_choices.empty())[self choose:0 tapped:NO];
     if(!_draft.code.empty())[self raw];
 }
-- (void)deleteOne {
+- (BOOL)deleteOne {
     if(!_draft.code.empty()) {
         _draft.erase();
         if(_draft.code.empty()){_ordinary=NO;_suggestion={};}
         if(_draft.code.empty() && _decoder)_decoder->clearPath();
         [self renderStrip];
+        return NO;
     }else{
-        if(!_previous.empty()){_previous.clear();[self renderStrip];}
+        BOOL active=!_context.empty();
+        _context.expire(NSDate.timeIntervalSinceReferenceDate);
+        if(!_context.empty() && ![self canAssociate])[self clearContext];
+        BOOL stop=_context.backspace();
+        _writing=YES;
         [self.textDocumentProxy deleteBackward];
+        _writing=NO;
+        if(active)[self renderStrip];
+        return stop;
     }
 }
 - (void)beginDelete {
     BOOL inDraft=!_draft.code.empty();
-    [self stopDelete];[self deleteOne];
+    [self stopDelete];if([self deleteOne])return;
     if(inDraft && !_draft.cursor)return;
     __weak YuyanKeyboard *weakSelf=self;
     _repeater=[NSTimer scheduledTimerWithTimeInterval:.065 repeats:YES block:^(NSTimer *timer){
         YuyanKeyboard *keyboard=weakSelf;
         // A long press started on the preedit must never cross into host text.
         if(!keyboard || (inDraft && !keyboard->_draft.cursor)){[timer invalidate];return;}
-        [keyboard deleteOne];
+        if([keyboard deleteOne])[timer invalidate];
     }];
     _repeater.fireDate=[NSDate dateWithTimeIntervalSinceNow:.43];
 }
@@ -1470,13 +1538,32 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
             if(_upper && !_caps){_upper=NO;[self renderKeys];}
         }else {
             if(_draft.code.empty()) _hour=[NSCalendar.currentCalendar component:NSCalendarUnitHour fromDate:NSDate.date];
-            if(_draft.insert(s.UTF8String[0]))[self renderStrip];
+            if(_draft.insert(s.UTF8String[0])){_context.cancelUndo();[self renderStrip];}
         }
         return;
     }
+    if([key isEqualToString:@"restoreKeys"]){
+        if(sender.tag!=-_chatVersion)return;
+        _context.expire(NSDate.timeIntervalSinceReferenceDate);
+        if(_page==YYType && [self canAssociate] && _context.restore(_draft)){
+            _hour=[NSCalendar.currentCalendar component:NSCalendarUnitHour fromDate:NSDate.date];
+            _ordinary=YES;
+        }
+        [self clearContext];[self renderStrip];return;
+    }
     if([key hasPrefix:@"chat:"]){
         size_t i=(size_t)[key substringFromIndex:5].integerValue;
-        if(sender.tag!=-_chatVersion || i>=_shortcuts.size() || ![self canSuggestChat] || !_draft.locked.empty() ||
+        if(sender.tag!=-_chatVersion || i>=_shortcuts.size())return;
+        if(_continuation){
+            auto tail=[self idiomOffer];
+            if(tail.empty() || tail!=_shortcuts[i]){[self renderStrip];return;}
+            auto keys=_draft.code;
+            _draft.clear();_decoder->clearPath();
+            [self insert:stringOf(tail) associate:YES];
+            _context.trackTail(tail.size()/3,keys);
+            [self renderStrip];return;
+        }
+        if(![self canSuggestChat] || !_draft.locked.empty() ||
            _draft.cursor!=_draft.code.size() || ![_document isEqualToString:self.textDocumentProxy.documentIdentifier.UUIDString])return;
         NSString *text=stringOf(_shortcuts[i]);
         [self reset];[self insert:text associate:NO];[self render];return;
@@ -1486,7 +1573,12 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
         auto value=std::string([key substringFromIndex:5].UTF8String);
         if(_draft.pin(value)){_pageStart=0;[self render];}return;
     }
-    if([key hasPrefix:@"link:"]){[self insert:[key substringFromIndex:5] associate:YES];[self renderStrip];return;}
+    if([key hasPrefix:@"link:"]){
+        if(sender.tag!=-_chatVersion)return;
+        _context.expire(NSDate.timeIntervalSinceReferenceDate);
+        if([self canAssociate] && !_context.previous().empty())[self insert:[key substringFromIndex:5] associate:YES];
+        [self renderStrip];return;
+    }
     if([key hasPrefix:@"literal:"]){[self accept];[self insert:[key substringFromIndex:8] associate:NO];[self renderStrip];return;}
     if([key isEqualToString:@"space"]){
         if(!_choices.empty())[self choose:0 tapped:NO];

@@ -66,7 +66,9 @@ $env:ANDROID_HOME = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
 .\scripts\build.ps1 -Target Android
 ```
 
-这个流程使用 `javac`、D8、AAPT2、zipalign 和 apksigner，自动执行九键与二十六键解码测试、签名及对齐验证，并列出 APK 权限。调试包在 `artifacts\Yuyan-0.1.13-Android-debug.apk`，调试密钥在 `.cache\debug.p12`。调试密钥仅用于开发。每次运行都会创建独立的临时打包目录并在退出时清理本次目录。构建中断时可以保留之前验证通过的 APK。
+这个流程使用 `javac`、D8、AAPT2、zipalign 和 apksigner，自动执行九键与二十六键解码测试、签名及对齐验证，并列出 APK 权限。调试包在 `artifacts\Yuyan-0.1.14-Android-debug.apk`，调试密钥在 `.cache\debug.p12`。调试密钥仅用于开发。每次运行都会创建独立的临时打包目录并在退出时清理本次目录。构建中断时可以保留之前验证通过的 APK。
+
+离线语音版加 `-Voice`，例如 `.\scripts\android.ps1 -Voice -SkipData`。首次构建会下载并核对 Vosk Android 0.3.75、JNA 5.18.1 和 vosk-model-small-cn-0.22 的 SHA-256。可用 YUYAN_VOICE_CACHE 指定缓存，离线时在其中预放 vosk.aar、jna.aar 和 model.zip。版本与摘要见 [android-voice.py](../scripts/android-voice.py)。构建时执行 TestVoicePack，验证实际 APK 中的模型首次解压、文件损坏恢复、复用与改字。仅语音版合入录音权限。两版正式包共用原密钥，均需加 `-Release`。
 
 ### 界面回归
 
@@ -92,21 +94,21 @@ try {
     $env:YUYAN_STORE_PASS = $null
     $password.Dispose()
 }
-.\scripts\test-android-ui.ps1 -Apk 'artifacts\Yuyan-0.1.13-Android.apk'
+.\scripts\test-android-ui.ps1 -Apk 'artifacts\Yuyan-0.1.14-Android.apk'
 ```
 
 独立脚本 `.\scripts\android.ps1 -Release -SkipData` 使用相同的签名参数，适合复用现有移动词库。调试包和正式包签名不同，不能直接覆盖安装。不同签名、SDK 和词库版本生成的文件校验值可能不同。
 
 ## 发布前核对
 
-Windows、Android 和 iOS 源码包统一使用 0.1.13。Windows 便携包与注册版的进程和设置分开，不含注册所需的组件。独立开发测试包的命令见[试用指南](preview.md)。
+Android 和 iOS 源码包使用 0.1.14，Windows 保持 0.1.13。Windows 便携包与注册版的进程和设置分开，不含注册所需的组件。独立开发测试包的命令见[试用指南](preview.md)。
 
-在 Windows 和安卓正式包均已生成后，执行以下命令打包 iOS 源码、验证各端词库和版权声明、核对 Windows 安装程序的嵌入内容，并为四份文件生成完整校验清单和单独的 Windows 校验清单。
+在两份安卓正式包均已生成后，执行以下命令打包 iOS 源码、验证手机资源并生成三份文件的清单。若需检查 Windows、安卓普通版和 iOS 的跨端资源一致性，可另行构建 Windows 后去掉 `--mobile`。后者会覆盖当前校验清单。
 
 ```powershell
 $py = .\scripts\build.ps1 -Target Python
 & $py scripts\ios.py --zip
-& $py scripts\check-release.py
+& $py scripts\check-release.py --mobile
 ```
 
 

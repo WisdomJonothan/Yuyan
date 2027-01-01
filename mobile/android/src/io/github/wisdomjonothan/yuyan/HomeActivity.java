@@ -21,7 +21,7 @@ public final class HomeActivity extends Activity {
     private static final int INK=0xff162e32, TEAL=0xff006f65, QUIET=0xff586e73, WHITE=Color.WHITE;
     private SharedPreferences prefs;
     private LinearLayout root;
-    private TextView status;
+    private TextView status,voiceStatus;
     private final Map<String,Switch> switches=new LinkedHashMap<>();
     private RadioGroup hands,skins;
     private EditText phrases;
@@ -187,6 +187,16 @@ public final class HomeActivity extends Activity {
         field.setHintTextColor(QUIET);field.setTextSize(18);field.setSaveEnabled(false);
         field.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         append(test,field,82,12);
+        if(VoiceInput.TYPE!=null){
+            LinearLayout speech=card("离线语音草稿");
+            voiceStatus=text(speech,"",15,TEAL,true,8);
+            text(speech,"九键、26 键都可以在中文键盘点「听写」开始录音，再点「结束听写」。可以接着点「说修改指令」，说「小是黄晓明的晓」。核对后点「上屏」。",14,INK,false,8);
+            text(speech,"首次听写需解压约 69 MB。每段最多 30 秒，不保存录音。切换输入框会清空草稿，隐私模式和敏感输入框不显示听写。",14,QUIET,false,6);
+            button(speech,"麦克风权限",false,()->{
+                if(VoiceInput.granted(this))notifyUser("已经允许麦克风，点键盘上的「听写」才会录音");
+                else VoiceInput.request(this);
+            });
+        }
         LinearLayout look=card("键盘皮肤");
         text(look,"在键盘上点「皮肤」也能直接试色。",14,QUIET,false,6);
         skins=append(look,new RadioGroup(this),-2,6);
@@ -239,6 +249,8 @@ public final class HomeActivity extends Activity {
         LinearLayout learn=card("个人学习");
         toggle(learn,"在本机长期记住选词","learnWords",false);
         text(learn,"默认关闭。开启后，记住手动点选并上屏的 2–6 字词典短词和对应键码，最多 24 键。改字时可点「记词」，选首尾两字，明确保存姓名等短词。",14,QUIET,false,8);
+        toggle(learn,"选两次再记","learnTwice",false);
+        text(learn,"仅在开启长期记忆后生效。同一输入框中，同一键码连续点选同一个词两次才保存。中间选其他键码的词不影响计数。「本次运行记住选词」、手动记词和置顶不受影响。",14,QUIET,false,8);
         text(learn,"最多 256 条，明文保存在本机。隐私模式、密码框及要求停用个性化的应用不读写这些记录。关闭开关会暂停使用，已有记录可单独清除。",14,QUIET,false,8);
         text(learn,"同一键盘全拼时也会提供包含短词的句子。拼音完全相同且独立选过两次，或明确记过的词，才会提升整句到首位。点「还原」可暂时收起。",14,QUIET,false,8);
         button(learn,"管理已记住的词",false,this::manageLearning);
@@ -280,6 +292,7 @@ public final class HomeActivity extends Activity {
     }
     protected void onResume(){
         super.onResume();
+        if(voiceStatus!=null)voiceStatus.setText(VoiceInput.granted(this)?"已授权 · 按需录音":"未授权 · 仍可打字");
         for(Map.Entry<String,Switch> item:switches.entrySet()){
             Switch toggle=item.getValue();
             toggle.setChecked(prefs.getBoolean(item.getKey(),toggle.isChecked()));

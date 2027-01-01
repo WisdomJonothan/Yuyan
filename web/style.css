@@ -86,7 +86,7 @@ p{margin:0;color:var(--muted);line-height:1.9;font-size:15px}
 #ranked small{font-size:12px}#examples{justify-content:start;gap:10px;margin-top:16px}
 #examples button{border:1px solid #d3c7b7;border-radius:8px;padding:6px 12px;font-size:14px}
 #examples button:hover,#examples [aria-pressed=true]{background:#eee3d3}
-#downloads{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:24px 0 18px}
+#downloads{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin:24px 0 18px}
 #downloads a{padding:18px 16px;border-radius:14px;border:1px solid #d9cbb7;display:grid;align-content:start;gap:6px;background:#fffdf8}
 #downloads strong:after{content:" ↗";color:var(--red)}
 #downloads a:hover{border-color:var(--red);transform:translateY(-2px)}
@@ -134,3 +134,5 @@ h1,h1.long{margin:0;font-size:clamp(30px,8vw,48px);letter-spacing:.05em;grid-col
 @media(max-width:800px){h1.long{font-size:clamp(23px,6.7vw,40px)}.code-line{gap:8px}}
 @media(max-width:430px){nav .github{font-size:0;gap:0}nav .github svg{width:20px;height:20px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+@media(max-width:900px){#downloads{grid-template-columns:1fr 1fr}#downloads a:last-child{grid-column:1/-1}}

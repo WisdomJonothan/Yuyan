@@ -6,6 +6,10 @@ import java.util.*;
  * timing, app names or device identifiers. Old two-column entries still work. */
 public final class PersonalWords {
     public static final int LIMIT=256;
+    // One unconfirmed pick per spelling, only for this editor session.
+    // No pending entries participate in ranking or serialization.
+    private static final int PENDING_LIMIT=32;
+    private final LinkedHashMap<String,Decoder.Word> pending=new LinkedHashMap<>();
     private final LinkedHashMap<String,String> latest=new LinkedHashMap<>();
     private final Map<String,String> sounds=new HashMap<>();
     private final Set<String> confirmed=new HashSet<>(),named=new HashSet<>();
@@ -18,8 +22,11 @@ public final class PersonalWords {
         if(latest.size()>LIMIT)remove(latest.keySet().iterator().next());
     }
     public void remove(String code) {
+        discardPending(code);
         latest.remove(code);sounds.remove(code);confirmed.remove(code);named.remove(code);
     }
+    void discardPending(String code){pending.remove(code);}
+    void clearPending(){pending.clear();}
     List<String> codes(){
         List<String> keys=new ArrayList<>(latest.keySet());Collections.reverse(keys);return keys;
     }
@@ -34,14 +41,26 @@ public final class PersonalWords {
     }
     public boolean learn(String code,Decoder.Word choice){return learn(code,choice,false);}
     public boolean learn(String code,Decoder.Word choice,boolean explicit) {
+        return record(code,choice,explicit,false);
+    }
+    boolean learnChoice(String code,Decoder.Word choice,boolean twice){
+        return record(code,choice,false,twice);
+    }
+    private boolean record(String code,Decoder.Word choice,boolean explicit,boolean twice){
+        Decoder.Word prior=pending.remove(code);
         if(choice==null || choice.used!=code.length() || (explicit&&choice.abbreviated)
                 || !matches(code,choice.text,choice.spelling,choice.abbreviated))return false;
+        if(twice && (prior==null || !choice.text.equals(prior.text))){
+            pending.put(code,choice);
+            if(pending.size()>PENDING_LIMIT)pending.remove(pending.keySet().iterator().next());
+            return false;
+        }
         boolean repeated=choice.text.equals(latest.get(code))&&choice.spelling.equals(sounds.get(code));
         boolean keepName=repeated&&named.contains(code);
         add(code,choice.text);
         if(!choice.abbreviated){
             sounds.put(code,choice.spelling);
-            if(explicit||repeated)confirmed.add(code);
+            if(explicit||repeated||(twice&&!prior.abbreviated&&choice.spelling.equals(prior.spelling)))confirmed.add(code);
             if(explicit||keepName)named.add(code);
         }
         return true;
@@ -117,7 +136,7 @@ public final class PersonalWords {
         return result;
     }
     public int size(){return latest.size();}
-    public void clear(){latest.clear();sounds.clear();confirmed.clear();named.clear();}
+    public void clear(){clearPending();latest.clear();sounds.clear();confirmed.clear();named.clear();}
     public String save() {
         StringBuilder out=new StringBuilder();
         for(Map.Entry<String,String> e:latest.entrySet())out.append(e.getKey()).append('\t').append(e.getValue()).append('\n');

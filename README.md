@@ -6,13 +6,21 @@
 
 Windows、安卓九键与 26 键的离线中文输入法，提供 iOS 键盘扩展源码。
 
-[在线试打](https://wisdomjonothan.github.io/Yuyan/)　·　[下载 0.1.13](https://github.com/WisdomJonothan/Yuyan/releases/tag/v0.1.13)　·　[做个人简码](https://wisdomjonothan.github.io/Yuyan/#phrases)　·　[隐私说明](docs/privacy.md)　·　[English](README.en.md)
+[在线试打](https://wisdomjonothan.github.io/Yuyan/)　·　[手机下载 0.1.14](https://github.com/WisdomJonothan/Yuyan/releases/tag/v0.1.14)　·　[做个人简码](https://wisdomjonothan.github.io/Yuyan/#phrases)　·　[隐私说明](docs/privacy.md)　·　[English](README.en.md)
 
 [![在浏览器用九键 579927 打出路上注意安全](docs/try.png)](https://wisdomjonothan.github.io/Yuyan/#9-240)
 
 </div>
 
-## 说完，还能接着改
+## 手机上也可以说完再改
+
+安卓九键和 26 键都可以选[离线语音版](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.14/Yuyan-0.1.14-Android-Voice.apk)。在中文键盘点「听写」，说「通知小明，明天下午三点开会」。停止后点「说修改指令」，说「小是黄晓明的晓」，或「把三点改成四点」。检查草稿，点「上屏」。[使用说明和限制](docs/android.md)
+
+[![安卓语音草稿 · 确认人名后再上屏](docs/voice-android.png)](docs/android.md)
+
+只打字可以选普通版。两版均无网络权限，普通版也不需要麦克风。担心误选被记住时，可在「个人学习」开启「选两次再记」。
+
+## Windows 语音草稿
 
 Windows 在托盘或「输入体验」打开「语音草稿」。试试「把三点改成四点」「章是弓长张」「把第二个小改成晓」。修改只在草稿里预览，可以撤销。点「暂存至 oyy + Tab」，回到自己的输入框，打 `oyy` 再按 Tab，只送入一次，不占剪贴板。
 
@@ -26,7 +34,7 @@ Windows 在托盘或「输入体验」打开「语音草稿」。试试「把三
 
 ## 说到一半，键盘接上
 
-已经打出「画龙」，Windows 继续打 `dj`，按 Tab 补出「点睛」。安卓九键或 26 键可直接点「续」，重码时再多给一两个按键。两端共用 [1,061 条成语、俗语和常用表达](data/idioms.tsv)，只接缺少的部分。
+已经打出「画龙」，Windows 继续打 `dj`，按 Tab 补出「点睛」。安卓和 iOS 源码版的九键或 26 键可直接点「续」，重码时再多给一两个按键。三端共用 [1,061 条成语、俗语和常用表达](data/idioms.tsv)，只接缺少的部分。
 
 ## 先试三件事
 
@@ -36,16 +44,17 @@ Windows 在托盘或「输入体验」打开「语音草稿」。试试「把三
 
 网页用项目的 1,428 条聊天短句和预计算联想表演示部分功能，省略了普通候选和整句解码。自己常发的话可以[在本页生成简码](https://wisdomjonothan.github.io/Yuyan/#phrases)，导成 TSV 带到 Windows 和安卓。导出文件是明文。
 
-## 下载 0.1.13
+## 下载 · 手机 0.1.14 与 Windows 0.1.13
 
 | 平台 | 包大小 | 开始使用 |
 | --- | ---: | --- |
 | [Windows 10 / 11 x64 安装版](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.13/Yuyan-0.1.13-Windows-x64-Setup.exe) | 约 33 MB | 需简体中文语言和管理员授权。安装后按 Win + 空格。[使用与卸载](docs/quickstart.md) |
 | [Windows 免注册试打](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.13/Yuyan-0.1.13-Windows-x64-Portable.zip) | 约 33 MB | 解压运行 Yuyan.exe，在试打区输入，配置独立。[试用指南](docs/preview.md) |
-| [Android 8.0+ 签名 APK](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.13/Yuyan-0.1.13-Android.apk) | 约 53 MB | 安装后打开语燕，按引导启用键盘。[安卓说明](docs/android.md) |
-| [iOS 15+ 源码与词库](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.13/Yuyan-0.1.13-iOS-Source.zip) | 约 30 MB | 需 Mac 与 Xcode 自行编译签名，尚未通过 Apple SDK 构建和真机验证。[工程说明](docs/ios.md) |
+| [Android 8.0+ 离线语音版](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.14/Yuyan-0.1.14-Android-Voice.apk) | 约 111 MB | 内置 Vosk，首次使用请授权麦克风，解压模型需约 69 MB。与普通版二选一。 |
+| [Android 8.0+ 普通版](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.14/Yuyan-0.1.14-Android.apk) | 约 53 MB | 安装后打开语燕，按引导启用键盘。[安卓说明](docs/android.md) |
+| [iOS 15+ 源码与词库](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.14/Yuyan-0.1.14-iOS-Source.zip) | 约 30 MB | 需 Mac 与 Xcode 自行编译签名，尚未通过 Apple SDK 构建和真机验证。[工程说明](docs/ios.md) |
 
-[校验 SHA-256](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.13/SHA256SUMS.txt) · Windows 安装包尚无 Authenticode 签名，系统可能提示未知发布者。首次使用建议保留原输入法。升级后若个别程序没有候选窗，保存草稿后完全重开该程序。
+[手机校验文件](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.14/SHA256SUMS.txt) · [Windows 校验文件](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.13/SHA256SUMS.txt) · Windows 安装包尚无 Authenticode 签名，系统可能提示未知发布者。首次使用建议保留原输入法。升级后若个别程序没有候选窗，保存草稿后完全重开该程序。
 
 ## 在手机和电脑上
 
@@ -59,7 +68,7 @@ Windows 在托盘或「输入体验」打开「语音草稿」。试试「把三
 
 - **安卓**可以在空格上滑动光标，九键能指定、撤销读音。长句里只改一处，保留前后文。[改字](docs/edit-character.png) · [单手模式](docs/pixel-hand.png) · [横屏](docs/mist-landscape.png)
 - **Windows** 支持全拼、简拼、模糊音、七种双拼、中英混输、简繁切换。按 ↑ 改字、退格撤回、空格确认。试试 `uriyue` 拆字查「明」或 `v12+8*3` 算数。可[给个人短语配简码](docs/shortcuts.png)，右键候选可置顶。
-- 两端都可关闭个人学习。安卓在「个人学习 → 管理已记住的词」中单条删除。Windows 可分别查看本次选词、句中偏好和已启用的长期记忆。暂不支持手写和云端同步。安卓未集成语音草稿。
+- 两端都可关闭个人学习。安卓在「个人学习 → 管理已记住的词」中单条删除。Windows 可分别查看本次选词、句中偏好和已启用的长期记忆。暂不支持手写和云端同步。安卓语音版采用开源 Vosk 和离线普通话模型。
 
 ## 小模型放在哪里
 
@@ -69,7 +78,7 @@ Windows 基础输入可以完全离线。想让模型实时参与选词，可在
 
 ## 效果怎么测
 
-[本版验证与限制](docs/0.1.13.md) · 用合成普通话给 Vosk 输入姓名示例，原始识别为「通知小明小事黄晓明的小」。语燕根据例词识别同音字后，草稿变为「通知晓明」。这个用例验证了纠正过程，无法据此推断日常听写准确率。
+[手机版验证与限制](docs/0.1.14.md) · [Windows 验证与限制](docs/0.1.13.md) · 用合成普通话给 Vosk 输入姓名示例，原始识别为「通知小明小事黄晓明的小」。语燕根据例词识别同音字后，草稿变为「通知晓明」。这个用例验证了纠正过程，无法据此推断日常听写准确率。
 
 0.1.11 在 [80 条固定聊天任务](tests/chat-020.tsv)上，Windows 全拼和安卓九键各补回一条曾经漏掉的候选，完成 79 → 80 条。安卓 26 键保持 80 条。两版均完成的任务，操作数逐条不变。任务允许人工选词和改字，完成率不能换算成首选准确率。
 

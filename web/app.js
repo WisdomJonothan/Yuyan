@@ -227,7 +227,12 @@ function pair(item) {
 for (const item of groups) $('.pairs').append(button(item[0],()=>pair(item)));
 $('#before').oninput=rank;
 const v=YUYAN.version;
-const base='https://github.com/WisdomJonothan/Yuyan/releases/download/v'+v+'/';
-all('[data-file]').forEach(el=>el.href=base+'Yuyan-'+v+'-'+el.dataset.file);
-$('#checksum').href=base+'SHA256SUMS.txt';
+const win=YUYAN.windowsVersion||v;
+const base=version=>'https://github.com/WisdomJonothan/Yuyan/releases/download/v'+version+'/';
+all('[data-file]').forEach(el=>{
+ const version=el.dataset.file.startsWith('Windows-')?win:v;
+ el.href=base(version)+'Yuyan-'+version+'-'+el.dataset.file;
+});
+$('#checksum').href=base(v)+'SHA256SUMS.txt';
+$('#windows-checksum').href=base(win)+'SHA256SUMS.txt';
 keyboard();fromLink();pair(groups[0]);
