@@ -10,14 +10,14 @@ using Timer = System.Windows.Forms.Timer;
 [assembly: AssemblyTitle("语燕拼音")]
 [assembly: AssemblyProduct("Yuyan")]
 [assembly: AssemblyCompany("Yuyan contributors")]
-[assembly: AssemblyVersion("0.1.12.0")]
-[assembly: AssemblyFileVersion("0.1.12.0")]
+[assembly: AssemblyVersion("0.1.13.0")]
+[assembly: AssemblyFileVersion("0.1.13.0")]
 
 namespace Yuyan;
 
 internal static class Program
 {
-    internal const string Version = "0.1.12";
+    internal const string Version = "0.1.13";
 #if YUYAN_PREVIEW
     internal static readonly bool PracticeOnly = true;
 #else

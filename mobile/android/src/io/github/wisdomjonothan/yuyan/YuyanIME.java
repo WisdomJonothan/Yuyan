@@ -53,6 +53,9 @@ public class YuyanIME extends InputMethodService {
     private int hand;
     private long lastShift, lastCommit;
     private int expectedSelection=-1;
+    private int confirmedCursor=-1;
+    private Reselect reselect;
+    private final Runnable expireReselect=this::dismissReselect;
 
     private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private ByteBuffer map(String name)throws IOException{
@@ -117,7 +120,7 @@ public class YuyanIME extends InputMethodService {
             }
         });
     }
-    public void onDestroy(){dead=true;stopDelete();loader.shutdownNow();handler.removeCallbacksAndMessages(null);super.onDestroy();}
+    public void onDestroy(){dead=true;stopDelete();clearReselect();loader.shutdownNow();handler.removeCallbacksAndMessages(null);super.onDestroy();}
     public boolean onEvaluateFullscreenMode(){return false;}
     private void loadLearning() {
         learned=null;
@@ -302,6 +305,7 @@ public class YuyanIME extends InputMethodService {
     public void onStartInput(EditorInfo info,boolean restarting){
         super.onStartInput(info,restarting);
         active=true;stopDelete();reset();expectedSelection=info.initialSelStart;
+        confirmedCursor=info.initialSelStart==info.initialSelEnd?info.initialSelStart:-1;
         int kind=info.inputType&InputType.TYPE_MASK_CLASS;
         int variation=info.inputType&InputType.TYPE_MASK_VARIATION;
         secret=(kind==InputType.TYPE_CLASS_TEXT && (variation==InputType.TYPE_TEXT_VARIATION_PASSWORD ||
@@ -319,12 +323,22 @@ public class YuyanIME extends InputMethodService {
         if(strip!=null)strip.removeAllViews();
     }
     public void onStartInputView(EditorInfo info,boolean restarting){
-        super.onStartInputView(info,restarting);active=true;readSettings();refresh();
+        super.onStartInputView(info,restarting);active=true;clearReselect();readSettings();refresh();
     }
     public void onFinishInputView(boolean finishing){active=false;learned=null;stopDelete();reset();super.onFinishInputView(finishing);}
     public void onFinishInput(){active=false;learned=null;stopDelete();reset();super.onFinishInput();}
     public void onUpdateSelection(int oldStart,int oldEnd,int start,int end,int cs,int ce){
         super.onUpdateSelection(oldStart,oldEnd,start,end,cs,ce);
+        int before=confirmedCursor;
+        confirmedCursor=start==end && cs<0 && ce<0?start:-1;
+        if(reselect!=null){
+            if(!validReselect() || oldStart!=before || oldEnd!=before ||
+                    !reselect.update(before,confirmedCursor))dismissReselect();
+            else if(reselect.finished && start!=before){
+                scheduleReselectExpiry(5000);
+                drawStrip();
+            }
+        }
         // A cursor move invalidates recalled text even during the short
         // grace period for an editor's own selection notifications.
         if(!previous.isEmpty() && (start!=oldStart || end!=oldEnd) &&
@@ -338,6 +352,7 @@ public class YuyanIME extends InputMethodService {
         expectedSelection=start;
     }
     public boolean onKeyDown(int key,KeyEvent event){
+        dismissReselect();
         if(key==KeyEvent.KEYCODE_BACK && isInputViewShown() && (expanded||!code.isEmpty()||page!=TYPE&&!numeric)){
             if(expanded){expanded=false;repairs=null;editing=null;refresh();return true;}
             reset();page=numeric?NUM:TYPE;refresh();return true;
@@ -346,6 +361,7 @@ public class YuyanIME extends InputMethodService {
     }
 
     private void reset(){
+        clearReselect();
         stripVersion++;
         code="";caret=0;filter="";previous="";choices.clear();expanded=false;
         clearRepairs();if(model!=null)model.clearPath();
@@ -599,6 +615,78 @@ public class YuyanIME extends InputMethodService {
             default:return false;
         }
     }
+    // Only our own keystrokes survive until re-selection. A collapsed cursor
+    // must confirm both the commit and the matching number of single deletes.
+    // Editors may coalesce notifications for several rapid backspaces.
+    private static final class Reselect {
+        final String keys,locked;
+        final boolean nine;
+        final int start;
+        final EditorInfo editor;
+        int target;
+        boolean committed,finished;
+        long expires;
+        Reselect(String keys,String locked,boolean nine,int start,int count,EditorInfo editor){
+            this.keys=keys;this.locked=locked;this.nine=nine;this.start=start;
+            this.target=start+count;this.editor=editor;
+        }
+        boolean update(int before,int after){
+            if(before==after)return true;
+            if(!committed){
+                committed=before==start && after==target;
+                return committed;
+            }
+            if(after>before || after<target)return false;
+            finished=after==start;
+            return true;
+        }
+        boolean delete(){
+            if(!committed || target<=start)return false;
+            target--;return true;
+        }
+    }
+    private static boolean plainHan(String text){
+        for(int i=0;i<text.length();i++)if(text.charAt(i)<0x3400||text.charAt(i)>0x9fff)return false;
+        return !text.isEmpty();
+    }
+    private boolean validReselect(){
+        return reselect!=null && reselect.editor==getCurrentInputEditorInfo() && nine==reselect.nine &&
+                code.isEmpty() && SystemClock.elapsedRealtime()<reselect.expires && ordinaryText();
+    }
+    private void scheduleReselectExpiry(long millis){
+        handler.removeCallbacks(expireReselect);
+        reselect.expires=SystemClock.elapsedRealtime()+millis;
+        handler.postDelayed(expireReselect,millis);
+    }
+    private void clearReselect(){
+        if(reselect!=null){reselect=null;handler.removeCallbacks(expireReselect);}
+    }
+    private void dismissReselect(){
+        boolean visible=reselect!=null&&reselect.finished;
+        clearReselect();
+        if(visible)drawStrip();
+    }
+    private boolean reselectRow(int height){
+        if(reselect==null || !reselect.finished)return false;
+        if(!validReselect()){clearReselect();return false;}
+        int version=stripVersion;
+        LinearLayout line=row(strip,height);
+        TextView restore=button(nine?"恢复按键":"恢复拼音",17,ink,mint,()->{
+            if(version!=stripVersion)return;
+            if(!validReselect() || !reselect.finished || confirmedCursor!=reselect.start){
+                dismissReselect();return;
+            }
+            code=reselect.keys;filter=reselect.locked;caret=code.length();
+            clearReselect();clearRepairs();previous="";
+            // Show alternatives without accepting the previous first choice.
+            suppressPersonal=true;expanded=true;refresh();
+        });
+        restore.setContentDescription(nine?"恢复九键按键，重新选词":"恢复拼音，重新选词");
+        line.addView(restore,new LinearLayout.LayoutParams(0,-1,1));
+        TextView close=button("×",22,quiet,bg,()->{if(version==stripVersion)dismissReselect();});
+        close.setContentDescription("放弃重选");line.addView(close,new LinearLayout.LayoutParams(dp(44),-1));
+        return true;
+    }
     private boolean canContinue(){
         return !previous.isEmpty() && suggest && prefs.getBoolean("suggest",true)
                 && SystemClock.uptimeMillis()-lastCommit<=30000 && ordinaryText();
@@ -795,7 +883,7 @@ public class YuyanIME extends InputMethodService {
             if(!nine)chip(candidates,code,false,16,this::commitLiteral);
             TextView more=button(expanded?"⌃":"⌄",23,accent,bg,()->{if(!choices.isEmpty()){repairs=null;expanded=!expanded;refresh();}});
             more.setContentDescription(expanded?"收起候选":"展开候选");line.addView(more,new LinearLayout.LayoutParams(dp(43),-1));
-        }else if(!associations(height)){
+        }else if(!reselectRow(height)&&!associations(height)){
             LinearLayout line=row(strip,height);
             if(!secret){
                 plain(line,nine?"26 键":"九键",this::flipLayout);
@@ -805,7 +893,7 @@ public class YuyanIME extends InputMethodService {
                     if(!forcedPrivate){
                         incognito=!incognito; prefs.edit().putBoolean("private",incognito).apply();
                     }
-                    if(model!=null)model.forget();previous="";readSettings();drawStrip();
+                    clearReselect();if(model!=null)model.forget();previous="";readSettings();drawStrip();
                 });
                 plain(line,"设置",()->{
                     requestHideSelf(0);
@@ -819,8 +907,14 @@ public class YuyanIME extends InputMethodService {
     private boolean choose(Decoder.Word w,boolean manual){
         // The editor can reject a commit during reconnection. Do not consume
         // the spelling or learn a choice until the write has succeeded.
-        if(secret || !choices.contains(w) || !commit(w.text))return false;
+        if(secret || !choices.contains(w))return false;
+        int start=confirmedCursor==expectedSelection?confirmedCursor:-1;
+        if(!commit(w.text))return false;
         boolean custom=nine?digitPhrases.getOrDefault(code,Collections.emptyList()).contains(w.text):w.text.equals(shortcut());
+        if(!custom && start>=0 && w.used==code.length() && ordinaryText() && plainHan(w.text)){
+            reselect=new Reselect(code,filter,nine,start,w.text.length(),getCurrentInputEditorInfo());
+            scheduleReselectExpiry(15000);
+        }
         // Both memory modes require a deliberate dictionary selection.
         // Unknown names can only be added with the explicit range picker.
         boolean eligible=manual && active && !incognito && !custom && w!=personal && model!=null &&
@@ -833,6 +927,7 @@ public class YuyanIME extends InputMethodService {
         return true;
     }
     private boolean commit(String value){
+        clearReselect();
         InputConnection c=getCurrentInputConnection();
         if(c==null || value.isEmpty() || !c.commitText(value,1))return false;
         long now=SystemClock.uptimeMillis();
@@ -866,6 +961,7 @@ public class YuyanIME extends InputMethodService {
         replaceCode(caret,caret,value);
     }
     private void replaceCode(int from,int to,String value){
+        clearReselect();
         clearRepairs();
         // An edit before a locked syllable invalidates that syllable and the
         // ones to its right. Preserve the prefix even if only the tail changes.
@@ -878,26 +974,30 @@ public class YuyanIME extends InputMethodService {
         boolean was=expanded;expanded=false;drawStrip();if(was)drawKeys();
     }
     private void literal(String s){
-        boolean refresh=!code.isEmpty()||!previous.isEmpty();
+        boolean refresh=!code.isEmpty()||!previous.isEmpty()||reselect!=null;
         if(!accept())return;
         commit(s);
         if(refresh||!previous.isEmpty())drawStrip();
     }
     private void flipLayout(){
         if(secret||!accept())return;
+        clearReselect();
         nine=!nine;prefs.edit().putBoolean("nine",nine).apply();chinese=true;page=TYPE;previous="";refresh();
     }
     private void openPage(int target){
         if(secret&&(target==EDIT||target==EMOJI||target==SKINS))return;
         if(!accept())return;
+        clearReselect();
         page=page==target?TYPE:target;previous="";asciiMarks=!chinese;refresh();
     }
     private void language(){
         if(secret){page=TYPE;chinese=false;}
         else {if(!accept())return;chinese=!chinese;page=TYPE;}
+        clearReselect();
         upper=caps=false;previous="";refresh();
     }
     private void switchKeyboard(){
+        dismissReselect();
         InputMethodManager imm=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
         imm.showInputMethodPicker();
     }
@@ -907,6 +1007,7 @@ public class YuyanIME extends InputMethodService {
             return;
         }
         boolean needs=!previous.isEmpty();previous="";
+        if(reselect!=null && (repeating || !validReselect() || !reselect.delete()))dismissReselect();
         sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
         if(needs)drawStrip();
     }
@@ -921,7 +1022,7 @@ public class YuyanIME extends InputMethodService {
     private void stopDelete(){repeating=false;handler.removeCallbacks(deleteLoop);}
     private void back(LinearLayout row,float weight){
         TextView key=key(row,"⌫",weight,22,aux,this::deleteOne);key.setContentDescription("删除");
-        key.setOnLongClickListener(v->{deletingDraft=!code.isEmpty();repeating=true;handler.post(deleteLoop);return true;});
+        key.setOnLongClickListener(v->{dismissReselect();deletingDraft=!code.isEmpty();repeating=true;handler.post(deleteLoop);return true;});
         key.setOnTouchListener((v,e)->{if(e.getActionMasked()==MotionEvent.ACTION_UP || e.getActionMasked()==MotionEvent.ACTION_CANCEL)stopDelete();return false;});
     }
     private String enterLabel(){
@@ -938,7 +1039,7 @@ public class YuyanIME extends InputMethodService {
     }
     private void enter(){
         if(!code.isEmpty()){if(nine)accept();else commitLiteral();return;}
-        previous="";if(!sendDefaultEditorAction(true))sendKeyChar('\n');drawStrip();
+        clearReselect();previous="";if(!sendDefaultEditorAction(true))sendKeyChar('\n');drawStrip();
     }
     private void space(LinearLayout row,float weight){
         TextView v=key(row,chinese?"语燕  ·  空格":"Space",weight,15,normal,()->{
@@ -959,7 +1060,7 @@ public class YuyanIME extends InputMethodService {
                         if(!code.isEmpty()){
                             caret=Math.max(0,Math.min(code.length(),caret+count));drawStrip();
                         }else{
-                            boolean clear=!previous.isEmpty();previous="";
+                            boolean clear=!previous.isEmpty()||reselect!=null;clearReselect();previous="";
                             for(int i=0;i<Math.min(8,Math.abs(count));i++)
                                 sendDownUpKeyEvents(count<0?KeyEvent.KEYCODE_DPAD_LEFT:KeyEvent.KEYCODE_DPAD_RIGHT);
                             if(clear)drawStrip();
@@ -973,13 +1074,25 @@ public class YuyanIME extends InputMethodService {
             }
         });
     }
+    private void punctuation(LinearLayout row,String full,String half,float size,String alternate,String description){
+        TextView key=key(row,chinese?full:half,.9f,size,normal,()->literal(chinese?full:half));
+        if(!chinese || numeric || secret)return;
+        if(!landscape && getResources().getConfiguration().fontScale<=1.2f)
+            key.setForeground(new CornerHint(alternate));
+        key.setContentDescription(description);
+        key.setOnLongClickListener(v->{
+            if(active && !dead && chinese && !secret && !numeric && page==TYPE && row.getParent()==body)
+                literal(alternate);
+            return true;
+        });
+    }
     private void bottom(){
         LinearLayout row=row(body,keyHeight);
         key(row,"123",1.45f,16,aux,()->openPage(NUM));
         key(row,"符",1.15f,16,aux,()->openPage(MARK));
-        key(row,chinese?"，":",",.9f,19,normal,()->literal(chinese?"，":","));
+        punctuation(row,"，",",",19,"、","逗号，长按输入顿号");
         space(row,3.45f);
-        key(row,chinese?"。":".",.9f,18,normal,()->literal(chinese?"。":"."));
+        punctuation(row,"。",".",18,".","句号，长按输入半角点");
         TextView lang=key(row,secret?"切换":chinese?"中":"英",1.18f,17,aux,secret?this::switchKeyboard:this::language);
         lang.setOnLongClickListener(v->{switchKeyboard();return true;});
         key(row,enterLabel(),1.8f,15,actionKey,this::enter);

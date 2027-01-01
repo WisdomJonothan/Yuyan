@@ -6,7 +6,7 @@
 
 Windows、安卓九键与 26 键的离线中文输入法，提供 iOS 键盘扩展源码。
 
-[在线试打](https://wisdomjonothan.github.io/Yuyan/)　·　[下载 0.1.12](https://github.com/WisdomJonothan/Yuyan/releases/tag/v0.1.12)　·　[做个人简码](https://wisdomjonothan.github.io/Yuyan/#phrases)　·　[隐私说明](docs/privacy.md)　·　[English](README.en.md)
+[在线试打](https://wisdomjonothan.github.io/Yuyan/)　·　[下载 0.1.13](https://github.com/WisdomJonothan/Yuyan/releases/tag/v0.1.13)　·　[做个人简码](https://wisdomjonothan.github.io/Yuyan/#phrases)　·　[隐私说明](docs/privacy.md)　·　[English](README.en.md)
 
 [![在浏览器用九键 579927 打出路上注意安全](docs/try.png)](https://wisdomjonothan.github.io/Yuyan/#9-240)
 
@@ -17,6 +17,10 @@ Windows、安卓九键与 26 键的离线中文输入法，提供 iOS 键盘扩�
 Windows 在托盘或「输入体验」打开「语音草稿」。试试「把三点改成四点」「章是弓长张」「把第二个小改成晓」。修改只在草稿里预览，可以撤销。点「暂存至 oyy + Tab」，回到自己的输入框，打 `oyy` 再按 Tab，只送入一次，不占剪贴板。
 
 [![离线识别将是听成事，语燕仍从例词中找到晓](docs/voice-draft.png)](docs/quickstart.md)
+
+**两个同音的人，能只改对其中一个吗？** 点「记住改法」，把「小明 → 晓明」的同句条件填成「项目」，再保存。下次听写「项目通知小明」会写成「项目通知晓明」，说「周末约小明」就保留原名。[查看语音词典](docs/voice-terms.png)
+
+还可以说「给三体加书名号」「在下午前面换行」「结尾改成问号」。聊天时不想带句号，点一下「去掉末尾句号」。每步都可以撤销。
 
 听写用 [Vosk](https://github.com/alphacep/vosk-api) 和 [NAudio](https://github.com/naudio/NAudio)，首次按需下载约 60 MB。中文语音在本机识别。简单口语整理可离线完成。选用本机 Qwen 断句时会逐字检查结果，改了字词就保留原稿。修改指令目前使用固定句式，真实口音与噪声表现有待验证。
 
@@ -32,18 +36,21 @@ Windows 在托盘或「输入体验」打开「语音草稿」。试试「把三
 
 网页用项目的 1,428 条聊天短句和预计算联想表演示部分功能，省略了普通候选和整句解码。自己常发的话可以[在本页生成简码](https://wisdomjonothan.github.io/Yuyan/#phrases)，导成 TSV 带到 Windows 和安卓。导出文件是明文。
 
-## 下载 0.1.12
+## 下载 0.1.13
 
 | 平台 | 包大小 | 开始使用 |
 | --- | ---: | --- |
-| [Windows 10 / 11 x64 安装版](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.12/Yuyan-0.1.12-Windows-x64-Setup.exe) | 约 33 MB | 需简体中文语言和管理员授权。安装后按 Win + 空格。[使用与卸载](docs/quickstart.md) |
-| [Windows 免注册试打](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.12/Yuyan-0.1.12-Windows-x64-Portable.zip) | 约 33 MB | 解压运行 Yuyan.exe，在试打区输入，配置独立。[试用指南](docs/preview.md) |
-| [Android 8.0+ 签名 APK](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.12/Yuyan-0.1.12-Android.apk) | 约 53 MB | 安装后打开语燕，按引导启用键盘。[安卓说明](docs/android.md) |
-| [iOS 15+ 源码与词库](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.12/Yuyan-0.1.12-iOS-Source.zip) | 约 30 MB | 需 Mac 与 Xcode 自行编译签名，尚未通过 Apple SDK 构建和真机验证。[工程说明](docs/ios.md) |
+| [Windows 10 / 11 x64 安装版](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.13/Yuyan-0.1.13-Windows-x64-Setup.exe) | 约 33 MB | 需简体中文语言和管理员授权。安装后按 Win + 空格。[使用与卸载](docs/quickstart.md) |
+| [Windows 免注册试打](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.13/Yuyan-0.1.13-Windows-x64-Portable.zip) | 约 33 MB | 解压运行 Yuyan.exe，在试打区输入，配置独立。[试用指南](docs/preview.md) |
+| [Android 8.0+ 签名 APK](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.13/Yuyan-0.1.13-Android.apk) | 约 53 MB | 安装后打开语燕，按引导启用键盘。[安卓说明](docs/android.md) |
+| [iOS 15+ 源码与词库](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.13/Yuyan-0.1.13-iOS-Source.zip) | 约 30 MB | 需 Mac 与 Xcode 自行编译签名，尚未通过 Apple SDK 构建和真机验证。[工程说明](docs/ios.md) |
 
-[校验 SHA-256](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.12/SHA256SUMS.txt) · Windows 安装包尚无 Authenticode 签名，系统可能提示未知发布者。首次使用建议保留原输入法。升级后若个别程序没有候选窗，保存草稿后完全重开该程序。
+[校验 SHA-256](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.13/SHA256SUMS.txt) · Windows 安装包尚无 Authenticode 签名，系统可能提示未知发布者。首次使用建议保留原输入法。升级后若个别程序没有候选窗，保存草稿后完全重开该程序。
 
 ## 在手机和电脑上
+
+- **安卓选错词**，用退格逐字删掉刚选的词，点「恢复按键」或「恢复拼音」重新选。九键锁定的读音也能找回来。需要输入框能正确回报光标位置。[适用范围](docs/android.md)
+- **键盘上的小动作**，安卓中文键盘长按「。」输入小数点，长按「，」输入顿号。Windows 全拼可在「输入设置」开启分号选第二项。[这些改动来自哪些反馈](docs/feedback.md)
 
 | 丹阙 · 九键 | 烟汀 · 26 键 |
 | --- | --- |
@@ -62,7 +69,7 @@ Windows 基础输入可以完全离线。想让模型实时参与选词，可在
 
 ## 效果怎么测
 
-[本版验证与限制](docs/0.1.12.md) · 用合成普通话给 Vosk 输入姓名示例，原始识别为「通知小明小事黄晓明的小」。语燕根据例词识别同音字后，草稿变为「通知晓明」。这个用例验证了纠正过程，无法据此推断日常听写准确率。
+[本版验证与限制](docs/0.1.13.md) · 用合成普通话给 Vosk 输入姓名示例，原始识别为「通知小明小事黄晓明的小」。语燕根据例词识别同音字后，草稿变为「通知晓明」。这个用例验证了纠正过程，无法据此推断日常听写准确率。
 
 0.1.11 在 [80 条固定聊天任务](tests/chat-020.tsv)上，Windows 全拼和安卓九键各补回一条曾经漏掉的候选，完成 79 → 80 条。安卓 26 键保持 80 条。两版均完成的任务，操作数逐条不变。任务允许人工选词和改字，完成率不能换算成首选准确率。
 

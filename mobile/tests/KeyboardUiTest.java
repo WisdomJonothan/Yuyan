@@ -23,11 +23,14 @@ public final class KeyboardUiTest {
     public static class TestIME extends YuyanIME {
         final StringBuilder output=new StringBuilder();
         int deleteEvents;
+        int textReads;
         boolean reject;
         int attempts;
         EditorInfo info=new EditorInfo();
         final InputConnection conn=(InputConnection)Proxy.newProxyInstance(getClass().getClassLoader(),
             new Class[]{InputConnection.class},(proxy,method,args)->{
+                if(method.getName().matches("get(TextBeforeCursor|TextAfterCursor|SelectedText|ExtractedText|SurroundingText)"))
+                    textReads++;
                 if(method.getName().equals("commitText")){
                     attempts++;
                     if(reject)return false;
@@ -696,6 +699,101 @@ public final class KeyboardUiTest {
         assertNotNull(find(keyboard,"hao ×"));
         press("好");assertEquals("你好",ime.output.toString());
     }
+    private void atCursor(){
+        ime.info.initialSelStart=ime.info.initialSelEnd=7;
+        input(InputType.TYPE_CLASS_TEXT);
+    }
+    private void cursor(int from,int to){ime.onUpdateSelection(from,from,to,to,-1,-1);}
+    private void eraseHello(){
+        spell("nihao");press("你好");cursor(7,9);
+        press("⌫","⌫");cursor(9,7);
+    }
+    @Test public void reselectAfterConfirmedDeletesOnly()throws Exception{
+        atCursor();spell("nihao");press("语燕  ·  空格");cursor(7,9);
+        press("⌫");cursor(9,8);assertNull(find(keyboard,"恢复拼音"));
+        press("⌫");assertNull(find(keyboard,"恢复拼音"));
+        cursor(8,7);
+        TextView restore=find(keyboard,"恢复拼音");assertNotNull(restore);
+        restore.performClick();restore.performClick();
+        assertEquals("nihao",field("code").get(ime));
+        assertEquals(5,field("caret").get(ime));
+        assertTrue(field("expanded").getBoolean(ime));
+        assertEquals(1,ime.attempts);assertEquals(4,ime.deleteEvents);assertEquals(0,ime.textReads);
+        press("你");assertEquals("hao",field("code").get(ime));
+    }
+    @Test public void reselectLockedNineKeysAndLongSpelling()throws Exception{
+        atCursor();press("九键");digits("64426");press("ni","hao","你好");cursor(7,9);
+        press("⌫","⌫");cursor(9,7);press("恢复按键");
+        assertEquals("64426",field("code").get(ime));
+        assertEquals("ni'hao",field("filter").get(ime));
+        press("×","26 键");
+        ime.getSharedPreferences("settings",Context.MODE_PRIVATE).edit().putBoolean("tech",true).commit();
+        atCursor();spell("zzyljz");press("自注意力机制");cursor(7,13);
+        for(int i=0;i<6;i++)press("⌫");
+        cursor(13,7);press("恢复拼音");
+        assertEquals("zzyljz",field("code").get(ime));
+        assertEquals(2,ime.attempts);assertEquals(16,ime.deleteEvents);
+        atCursor();press("n","i","分词","h","a","o","你好");cursor(7,9);
+        press("⌫","⌫");cursor(9,7);press("恢复拼音");
+        assertEquals("ni'hao",field("code").get(ime));
+    }
+    @Test public void reselectRejectsMovesSelectionsAndUnconfirmedCommits()throws Exception{
+        atCursor();spell("nihao");press("你好","⌫","⌫");cursor(7,9);cursor(9,7);
+        assertNull(find(keyboard,"恢复拼音"));
+        atCursor();spell("nihao");press("你好");cursor(7,9);
+        press("⌫");cursor(9,7);press("⌫");assertNull(find(keyboard,"恢复拼音"));
+        atCursor();eraseHello();TextView stale=find(keyboard,"恢复拼音");assertNotNull(stale);
+        cursor(7,8);cursor(8,7);stale.performClick();assertEquals("",field("code").get(ime));
+        atCursor();eraseHello();ime.onUpdateSelection(7,7,7,8,-1,-1);
+        assertNull(find(keyboard,"恢复拼音"));
+        atCursor();eraseHello();slide(-1);assertNull(find(keyboard,"恢复拼音"));
+        atCursor();spell("nihao");press("你好");cursor(7,9);
+        cursor(9,7);assertNull(field("reselect").get(ime)); // editor undo without keyboard deletes
+        atCursor();eraseHello();ime.onKeyDown(KeyEvent.KEYCODE_Z,new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_Z));
+        assertNull(find(keyboard,"恢复拼音"));
+    }
+    @Test public void reselectRejectsPrivateAndStaleButtons()throws Exception{
+        atCursor();eraseHello();TextView stale=find(keyboard,"恢复拼音");assertNotNull(stale);
+        input(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        stale.performClick();assertEquals("",field("code").get(ime));assertNull(find(keyboard,"恢复拼音"));
+        atCursor();eraseHello();stale=find(keyboard,"恢复拼音");
+        SharedPreferences settings=ime.getSharedPreferences("settings",Context.MODE_PRIVATE);
+        settings.edit().putBoolean("private",true).commit();
+        stale.performClick();assertEquals("",field("code").get(ime));
+        atCursor();eraseHello();assertNull(find(keyboard,"恢复拼音"));
+        settings.edit().putBoolean("private",false).commit();
+        ime.info.imeOptions=EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+        atCursor();eraseHello();assertNull(find(keyboard,"恢复拼音"));
+        ime.info.imeOptions=0;atCursor();eraseHello();stale=find(keyboard,"恢复拼音");
+        atCursor();eraseHello();stale.performClick();assertEquals("",field("code").get(ime));
+        assertNotNull(find(keyboard,"恢复拼音"));
+        input(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        eraseHello();assertNull(find(keyboard,"恢复拼音"));
+        atCursor();idiomPrefix(false);assertNull(field("reselect").get(ime)); // custom phrase
+    }
+    @Test public void reselectExpiresAndNeverInterceptsNewInput()throws Exception{
+        atCursor();eraseHello();TextView stale=find(keyboard,"恢复拼音");assertNotNull(stale);
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(6));
+        stale.performClick();assertEquals("",field("code").get(ime));assertNull(find(keyboard,"恢复拼音"));
+        atCursor();spell("nihao");press("你好");cursor(7,9);
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(16));
+        press("⌫","⌫");cursor(9,7);assertNull(find(keyboard,"恢复拼音"));
+        atCursor();eraseHello();press("×");assertNull(find(keyboard,"恢复拼音"));
+        atCursor();eraseHello();stale=find(keyboard,"恢复拼音");
+        spell("shi");stale.performClick();assertEquals("shi",field("code").get(ime));
+        atCursor();eraseHello();press("语燕  ·  空格");
+        assertTrue(ime.output.toString().endsWith(" "));assertNull(find(keyboard,"恢复拼音"));
+    }
+    @Test public void reselectExcludesHoldExtraDeleteAndFailedCommit()throws Exception{
+        atCursor();ime.reject=true;spell("nihao");press("你好");assertNull(field("reselect").get(ime));
+        ime.reject=false;press("你好");cursor(7,9);
+        assertTrue(find(keyboard,"⌫").performLongClick());
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(70));
+        cursor(9,7);assertNull(find(keyboard,"恢复拼音"));
+        atCursor();eraseHello();press("⌫");assertNull(find(keyboard,"恢复拼音"));
+        atCursor();spell("nihao");press("你好");cursor(7,9);spell("s");press("⌫","⌫","⌫");
+        cursor(9,7);assertNull(find(keyboard,"恢复拼音"));
+    }
     @Test public void holdDeleteStopsAtStartOfComposition(){
         press("n","i","h","a","o","你好","s","h","i");
         assertTrue(find(keyboard,"⌫").performLongClick());
@@ -706,6 +804,37 @@ public final class KeyboardUiTest {
         assertNotNull(find(keyboard,"1"));assertNull(find(keyboard,"shi"));
         assertEquals("你好",ime.output.toString());
         press("⌫");assertTrue(ime.deleteEvents>0);
+    }
+    @Test public void punctuationShortAndLongPressBothLayouts(){
+        for(boolean nine:new boolean[]{false,true}){
+            if(nine)press("九键");
+            // The nine-key side rail has a second short-only comma.
+            TextView comma=described(keyboard,"逗号，"),period=find(keyboard,"。");
+            assertNotNull(comma);
+            assertEquals("逗号，长按输入顿号",comma.getContentDescription());
+            assertEquals("句号，长按输入半角点",period.getContentDescription());
+            assertTrue(comma.performClick());press("。","1");
+            assertTrue(period.performLongClick());press("2");
+            assertTrue(comma.performLongClick());
+            if(nine)digits("64426");else spell("nihao");
+            assertTrue(period.performLongClick());
+            assertEquals("，。1.2、你好.",ime.output.toString());
+            ime.output.setLength(0);
+        }
+    }
+    @Test public void punctuationDoesNotChangeEnglishNumericOrPasswords(){
+        TextView comma=find(keyboard,"，"),period=find(keyboard,"。");
+        press("中");
+        assertFalse(find(keyboard,",").isLongClickable());
+        assertFalse(find(keyboard,".").isLongClickable());
+        press(",",".");comma.performLongClick();
+        input(InputType.TYPE_CLASS_NUMBER);
+        assertFalse(find(keyboard,".").isLongClickable());press(".");
+        input(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        assertFalse(find(keyboard,",").isLongClickable());
+        assertFalse(find(keyboard,".").isLongClickable());
+        period.performLongClick();press(",",".");
+        assertEquals(",..,.",ime.output.toString());
     }
     @Test public void englishLongPressPunctuation(){
         press("中");

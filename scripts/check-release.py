@@ -9,9 +9,9 @@ artifacts=root/"artifacts"
 cli=argparse.ArgumentParser()
 cli.add_argument("--preview",action="store_true",help="Verify local trial packages separately from the release")
 preview=cli.parse_args().preview
-files=[artifacts/("Yuyan-0.1.12-"+n) for n in ("Windows-x64-Setup.exe","Windows-x64-Portable.zip")]
-files.append(artifacts/("Yuyan-Android-Preview.apk" if preview else "Yuyan-0.1.12-Android.apk"))
-files.append(artifacts/"Yuyan-0.1.12-iOS-Source.zip")
+files=[artifacts/("Yuyan-0.1.13-"+n) for n in ("Windows-x64-Setup.exe","Windows-x64-Portable.zip")]
+files.append(artifacts/("Yuyan-Android-Preview.apk" if preview else "Yuyan-0.1.13-Android.apk"))
+files.append(artifacts/"Yuyan-0.1.13-iOS-Source.zip")
 setup,portable,apk,ios=files
 payload=root/"out/payload.zip"
 with zipfile.ZipFile(payload) as w, zipfile.ZipFile(apk) as a, zipfile.ZipFile(ios) as i, zipfile.ZipFile(portable) as z:

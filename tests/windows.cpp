@@ -220,9 +220,15 @@ static int Run(int argc, wchar_t** argv) {
     }
     if(!status&&clsid==kService&&argc<3){
         store->Clear();Pump(10);
-        type("shuru",15,false);key(VK_BACK);type("ufa",15,false);key(VK_SPACE);Pump(40);
+        type("shuru",15,false);
+        bool back=key(VK_BACK);
+        double backMs=latencies.back();
+        type("ufa",15,false);
+        bool space=key(VK_SPACE);
+        if(space)waitCommit();
+        printf("edit_back=%d back_ms=%.3f edit_space=%d space_ms=%.3f\n",back,backMs,space,latencies.back());
         printf("correction=%s\n",Text().c_str());
-        if(Text()!=u8"输入法")status=12;
+        if(!back || !space || Text()!=u8"输入法")status=12;
         store->Clear();Pump(10);
         type("zhong",15,false); key(VK_ESCAPE);Pump(15);
         if(!Text().empty())status=13;

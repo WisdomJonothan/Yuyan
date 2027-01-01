@@ -23,6 +23,7 @@ internal sealed class Options
     public bool Engineering { get; set; }
     internal bool Domains => Tech || Office || Engineering;
     public bool ChinesePunctuation { get; set; } = true;
+    public bool SemicolonSecond { get; set; }
     private string skin;
     private int? fontSize;
     public string CandidateSkin

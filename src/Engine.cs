@@ -668,6 +668,9 @@ internal sealed partial class Engine
         if (Composing && !shift)
         {
             int current = Page * PageSize + Highlight;
+            if (key==Keys.OemSemicolon && settings.SemicolonSecond && !settings.Double &&
+                !isTool && !Editing && EditCount==0 && Choices.Count>Page*PageSize+1)
+                key=Keys.D2;
             if (key >= Keys.D1 && key <= Keys.D5) return Choose((int)key - (int)Keys.D1,deliberate:true);
             if (key >= Keys.NumPad1 && key <= Keys.NumPad5) return Choose((int)key - (int)Keys.NumPad1,deliberate:true);
             switch (key)

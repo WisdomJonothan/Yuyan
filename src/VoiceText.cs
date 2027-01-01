@@ -116,12 +116,46 @@ internal static class VoiceText
         ["宝盖头的他"]="它",["宝盖头的她"]="它",["宝盖头的它"]="它"
     };
 
+    private static readonly Dictionary<string,string> Marks=new() {
+        ["逗号"]="，",["句号"]="。",["问号"]="？",["感叹号"]="！",["叹号"]="！",
+        ["顿号"]="、",["冒号"]="：",["分号"]="；",["省略号"]="……",["换行"]="\r\n"
+    };
+    private static string Insertion(string raw)
+    {
+        string name=Regex.Replace(raw.Trim(),@"^(?:一个|个)","");
+        return Marks.TryGetValue(name,out var mark)?mark:Unquote(raw);
+    }
+    internal static bool TrailingPeriod(string text)
+    {
+        var end=text.TrimEnd();
+        return end.Length>1 && "。.".Contains(end[end.Length-1]) &&
+            !"。.…！？!?".Contains(end[end.Length-2]);
+    }
+
     internal static bool Edit(string text,string instruction,int start,int length,out string result,out string message)
     {
         result=text;message="未找到明确的改法。试试「把三点改成四点」。";
         string cmd=Plain(instruction);
         if(cmd.Length==0||cmd.Length>160||text.Length>5000)return false;
         cmd=Regex.Replace(cmd,@"^(?:请帮我|帮我|请)","");
+        if(Regex.IsMatch(cmd,@"^(?:(?:删掉|删除|去掉)(?:末尾|最后|结尾|句尾|最后一个)(?:的)?句号|(?:末尾|最后|结尾|句尾)(?:不要|去掉|删掉)句号)\z"))
+        {
+            if(!TrailingPeriod(text)){message="草稿末尾没有单个句号，已保留原文。";return false;}
+            result=text.Remove(text.TrimEnd().Length-1,1);
+            message="已去掉末尾句号。";return true;
+        }
+        var ending=Regex.Match(cmd,@"^(?:把)?(?:末尾|最后|结尾|句尾)(?:的?句号)?(?:改为|改成|换成|加上|加|补上)(?:一个|个)?(?<mark>问号|感叹号|叹号|句号|省略号)\z");
+        if(ending.Success)
+        {
+            int at=text.TrimEnd().Length;
+            if(at==0)return false;
+            string mark=Marks[ending.Groups["mark"].Value];
+            int width="。！？!?".Contains(text[at-1])||TrailingPeriod(text)?1:0;
+            if(Regex.IsMatch(text.TrimEnd(),@"(?:[。！？!?.]{2,}|…+)\z"))
+            {message="结尾已有连续标点，请手动确认。";return false;}
+            result=text.Remove(at-width,width).Insert(at-width,mark);
+            message="已调整末尾标点。";return true;
+        }
         cmd=Regex.Replace(cmd,@"^不是([^，,。！？\r\n]{1,24}?)[，, ]*(?:而是|是)(.+)\z","把$1改成$2");
         bool selection=start>=0 && length>0 && start<=text.Length-length;
         string selected=selection?text.Substring(start,length):"";
@@ -161,15 +195,24 @@ internal static class VoiceText
             if(Shapes.TryGetValue(replacement,out var chosen))replacement=chosen;
             if(old=="选中部分"||old=="选中的字"||old=="这里"){if(!selection)return false;old=selected;}
         }
-        else if((m=Regex.Match(cmd,@"^在"+Position+Term+@"(?<dir>前|后)(?:面|边)?(?:加上|加|插入|补上)(?<new>.+)\z")).Success)
+        // Vosk can transcribe 加 as 家. Restrict that reading to a named
+        // pair of marks in an explicit command with an exact draft target.
+        else if((m=Regex.Match(cmd,@"^(?:给|把)"+Position+Term+@"(?:加上|加|家)(?<pair>双引号|引号|书名号|括号)\z")).Success)
         {
             old=Unquote(m.Groups["old"].Value);where=m.Groups["where"].Value;
-            before=m.Groups["dir"].Value=="前";after=!before;replacement=Unquote(m.Groups["new"].Value);
+            if(old=="选中部分"||old=="选中的字"){if(!selection)return false;old=selected;}
+            string pair=m.Groups["pair"].Value switch {"括号"=>"（）","书名号"=>"《》",_=>"“”"};
+            replacement=pair[0]+old+pair[1];
+        }
+        else if((m=Regex.Match(cmd,@"^在"+Position+Term+@"(?<dir>前|后)(?:面|边)?(?:(?:加上|加|插入|补上)(?<new>.+)|(?<new>换行))\z")).Success)
+        {
+            old=Unquote(m.Groups["old"].Value);where=m.Groups["where"].Value;
+            before=m.Groups["dir"].Value=="前";after=!before;replacement=Insertion(m.Groups["new"].Value);
         }
         else if((m=Regex.Match(cmd,@"^(?<dir>开头|结尾|最后|句首|句尾)(?:加上|补上|加)(?<new>.+)\z")).Success)
         {
             bool first=m.Groups["dir"].Value=="开头"||m.Groups["dir"].Value=="句首";
-            string extra=Unquote(m.Groups["new"].Value);
+            string extra=Insertion(m.Groups["new"].Value);
             if(extra.Length==0)return false;
             result=first?extra+text:text+extra;message="已添加，请核对。";return true;
         }

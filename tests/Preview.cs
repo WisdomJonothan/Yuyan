@@ -88,7 +88,8 @@ internal static class Preview
         if(!table.IsDisposed)throw new Exception("private preference view");
         e.SetPrivate(false);opts.Learn=false;e.Reload();
         panel.Hide();
-        using(var voice=new VoiceWindow(e))
+        var terms=new VoiceTerms(null);
+        using(var voice=new VoiceWindow(e,terms))
         {
             voice.StartPosition=FormStartPosition.Manual;
             voice.Location=new Point(-15000,-15000);
@@ -98,9 +99,27 @@ internal static class Preview
             Application.DoEvents();
             var draft=voice.Controls.OfType<TextBox>().Single(b=>b.AccessibleName=="草稿");
             if(draft.Text!="通知晓明，明天下午三点开会。")throw new Exception("voice edit preview");
+            if(terms.Items.Count!=0||!voice.Controls.OfType<ActionButton>().Any(b=>b.Text=="记住改法"))throw new Exception("explicit confirmation");
             Capture(voice,"voice-draft");
             voice.Controls.OfType<ActionButton>().Single(b=>b.Text=="撤销").PerformClick();
             if(draft.Text!="通知小明，明天下午三点开会。")throw new Exception("voice undo");
+            voice.Controls.OfType<ActionButton>().Single(b=>b.Text=="去掉末尾句号").PerformClick();
+            if(draft.Text!="通知小明，明天下午三点开会")throw new Exception("trim final punctuation only");
+            voice.Receive("撤销",true);
+            terms.Save(new("语嫣拼音","语燕拼音"),out _);
+            terms.Save(new("小明","晓明","项目"),out _);
+            using(var editor=new VoiceTermsWindow(terms,new("林工","凌工","评审"),voice.ClientSize.Width/630f))
+            {
+                editor.StartPosition=FormStartPosition.Manual;editor.Location=voice.Location;
+                editor.Show();Application.DoEvents();Capture(editor,"voice-terms");
+                editor.Controls.OfType<ActionButton>().Single(b=>b.Text=="保存").PerformClick();
+                if(!editor.Changed||terms.Items.Count!=3)throw new Exception("dictionary editor");
+                editor.Close();
+            }
+            voice.Receive("项目通知小明",false);
+            if(draft.Text!="通知小明，明天下午三点开会。\r\n项目通知晓明")throw new Exception("new dictation only");
+            voice.Receive("撤销",true);
+            if(!draft.Text.EndsWith("项目通知小明",StringComparison.Ordinal))throw new Exception("undo replacement leaves dictation");
             voice.Close();
         }
         using var candidate=new CandidateWindow();

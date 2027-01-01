@@ -339,6 +339,55 @@ internal static class Checks
         Console.WriteLine("Engine checks passed.");
     }
 
+    private static void SemicolonChecks(Rime rime)
+    {
+        const Keys semi=Keys.OemSemicolon;
+        var opts=new Options { Model=false };
+        var e=new Engine(rime,opts,null);
+        e.SetCode("huifu");
+        Check(!opts.SemicolonSecond && e.Handle(semi).Text=="回复；","semicolon default");
+        opts.SemicolonSecond=true;
+        Check(e.Handle(semi).Text=="；","idle semicolon");
+        e.SetCode("huifu");
+        Check(e.Handle(semi,true).Text=="回复：","shift colon");
+        e.SetCode("huifu");
+        Check(e.Handle(semi).Text=="恢复","semicolon selects second");
+        e.SetCode("huifu");
+        Check(e.Choices[0].Text=="恢复" && e.Source=="常用","semicolon remembers explicit choice");
+        e.ClearMemory();
+        e.SetCode("shurufa");
+        Check(e.Handle(semi).Text=="" && e.Partial,"semicolon partial selection");
+        e.Reset();
+        e.SetCode("shi");e.Handle(Keys.PageDown);e.Handle(Keys.Down);e.Handle(Keys.Down);
+        string second=e.Choices[Engine.PageSize+1].Text;
+        Check(e.Page==1 && e.Handle(semi).Text==second,"semicolon on later page ignores highlight");
+        e.ClearMemory();
+        e.SetCode("shi");e.Handle(Keys.PageDown);
+        // Simulate a final page with one candidate, regardless of dictionary version.
+        e.Choices.RemoveRange(Engine.PageSize+1,e.Choices.Count-Engine.PageSize-1);
+        string last=e.Choices[Engine.PageSize].Text;
+        Check(e.Handle(semi).Text==last+"；","no second on current page");
+        foreach(string raw in new[]{"v123","uriyue","bangwodaibeikafei"})
+        {
+            e.SetCode(raw);
+            string first=e.Choices[0].Text;
+            if(raw=="bangwodaibeikafei")
+                Check(e.Click(Engine.EditPickBase+3).Eaten && e.Editing,"open correction");
+            Check(e.Handle(semi).Text==first+"；","semicolon punctuation in "+raw);
+        }
+        e.Handle(Keys.ShiftKey);
+        Check(!e.Handle(semi).Eaten,"English semicolon");
+        e.Handle(Keys.ShiftKey);
+        opts.ChinesePunctuation=false;
+        Check(!e.Handle(semi).Eaten,"idle ASCII punctuation");
+        opts.Scheme=1;e.Reload();e.SetCode("shi");
+        second=e.Choices[1].Text;
+        Check(e.Handle(semi).Text==second,"fuzzy semicolon with ASCII punctuation");
+        opts.Scheme=6;e.Reload();e.SetCode("n");
+        Check(e.Handle(semi).Eaten && e.Raw=="n;","double pinyin keeps semicolon");
+        opts.Scheme=0;e.Reload();
+    }
+
     private static void WordChecks(Rime rime)
     {
         var opts=new Options { Remember=false,Model=false };
@@ -595,8 +644,45 @@ internal static class Checks
         Console.WriteLine("Multiple corrections, undo and in-sentence preferences passed.");
     }
 
+    private static void VoiceTermChecks()
+    {
+        var pairs=new VoiceTerms(null);
+        var suggestion=VoiceTerms.Difference("通知小明，下午开会","通知晓明，下午开会");
+        Check(suggestion?.Heard=="小明"&&suggestion.Written=="晓明"&&pairs.Items.Count==0,"review before saving");
+        Check(!pairs.Save(new("小","晓"),out _)&&!pairs.Save(new("123","321"),out _)&&
+            !pairs.Save(new("小明","小明"),out _)&&!pairs.Save(new("小明","晓明","甲\t乙"),out _),"invalid terms");
+        void Rule(string from,string to,string context="")=>Check(pairs.Save(new(from,to,context),out _),"save term");
+        Rule("小明","晓明","项目");
+        Check(pairs.Apply("项目. 小明",out _)=="项目. 小明","ASCII sentence boundary");
+        Check(pairs.Apply("项目通知小明。周末约小明！小明\n项目",out int n)=="项目通知晓明。周末约小明！小明\n项目"&&n==1,"sentence scope");
+        Rule("小明","肖明");Rule("小明","孝明","家庭");
+        Check(pairs.Apply("小明进项目。家庭项目小明；小明",out n)=="晓明进项目。家庭项目小明；肖明"&&n==2,"priority and conflicting context");
+        Rule("小明老师","林老师");Rule("林老师","王老师");
+        Check(pairs.Apply("项目找小明老师",out n)=="项目找林老师"&&n==1,"longest and no cascades");
+        Rule("inbox","inBox Notes");Rule("att","AT&T");
+        Check(pairs.Apply("用INBOX查att和attic my_att",out n)=="用inBox Notes查AT&T和attic my_att"&&n==2,"whole tokens and symbols");
+        Rule("qwen","Qwen");
+        Check(pairs.Apply("Qwen qwen",out n)=="Qwen Qwen"&&n==1,"casing");
+        var dir=Path.Combine(Path.GetTempPath(),"yy-terms-"+Guid.NewGuid().ToString("N"));
+        string path=Path.Combine(dir,"voice-terms.bin");
+        try
+        {
+            var file=new VoiceTerms(path);
+            Check(file.Save(suggestion,out _)&&!Encoding.UTF8.GetString(File.ReadAllBytes(path)).Contains("晓明"),"protected voice terms");
+            file=new VoiceTerms(path);
+            Check(file.Items.Count==1&&file.Save(new("小明","晓明","工作"),out _,file.Items[0]),"edit scope");
+            file=new VoiceTerms(path);
+            Check(file.Apply("工作找小明。找小明",out n)=="工作找晓明。找小明"&&n==1,"save scoped instead of global");
+            Check(file.Remove(file.Items[0])&&!File.Exists(path),"remove final voice term");
+            File.WriteAllText(path,"corrupt");file=new VoiceTerms(path);
+            Check(file.Failed&&!file.Save(suggestion,out _)&&File.ReadAllText(path)=="corrupt","preserve unreadable dictionary");
+        }
+        finally{File.Delete(path);File.Delete(path+".tmp");if(Directory.Exists(dir))Directory.Delete(dir);}
+    }
+
     private static void VoiceChecks(Rime rime)
     {
+        VoiceTermChecks();
         foreach(var text in new[]{"通知小明，小是黄晓明的晓","通知小明小事黄晓明的小"})
         {
             Check(VoiceText.Split(text,out var body,out var command)&&body=="通知小明" &&
@@ -621,9 +707,24 @@ internal static class Checks
             ("按时开会","在开会前面加上到场","按时到场开会"),
             ("请收下","开头加上您好","您好请收下"),
             ("通知小明。另发消息。","删除最后一句","通知小明。"),
+            ("知道了。周末见。\r\n","去掉末尾句号","知道了。周末见\r\n"),
+            ("出了 3.15 版。","结尾改成问号","出了 3.15 版？"),
+            ("你到了吗","最后加个问号","你到了吗？"),
+            ("买苹果香蕉","在苹果后面加一个顿号","买苹果、香蕉"),
+            ("地点东门","在地点后面加冒号","地点：东门"),
+            ("上午开会下午出发","在下午前面换行","上午开会\r\n下午出发"),
+            ("今天读三体","给三体加书名号","今天读《三体》"),
+            ("今天读三体。","给三体家书名号","今天读《三体》。"),
+            ("复核再复核","给第二个复核加引号","复核再“复核”"),
+            ("等我五分钟","给五分钟加括号","等我（五分钟）"),
             ("通知小明。另发消息。","整理成列表","1. 通知小明\r\n2. 另发消息")})
             Check(VoiceText.Edit(item.Item1,item.Item2,0,0,out string result,out _) && result==item.Item3,"edit "+item.Item2+" -> "+result);
         Check(!VoiceText.Edit("小王和小明","小是黄晓明的晓",0,0,out var unchanged,out _) && unchanged=="小王和小明","ambiguous untouched");
+        foreach(var untouched in new[]{"价格 3.15","真的吗？","等等……","等等...","加油！","我说「好。」"})
+            Check(!VoiceText.Edit(untouched,"去掉末尾句号",0,0,out var kept,out _)&&kept==untouched,"preserve "+untouched);
+        Check(!VoiceText.Edit("三体和三体","给三体加书名号",0,0,out _,out _) &&
+            VoiceTerms.Difference("读三体","读《三体》")==null,"unambiguous formatting");
+        Check(!VoiceText.Edit("今天读三体。","给三体家一个作者",0,0,out _,out _),"bound phonetic command alias");
         Check(VoiceText.Edit("小王和小明","小是黄晓明的晓",3,1,out var selected,out _) && selected=="小王和晓明","selected correction");
         Check(!VoiceText.Edit("下午四点","把上午改成晚上",0,0,out _,out _),"missing untouched");
         Check(!VoiceText.Split("他说这是漂亮的花",out _,out _),"no instruction");
@@ -970,6 +1071,7 @@ internal static class Checks
             Popup(engine, options);
             if(args.Contains("--paint"))PaintTimings();
             Unit(engine, options);
+            SemicolonChecks(rime);
             WordChecks(rime);
             PreferenceChecks(rime);
             RepeatChecks(rime);

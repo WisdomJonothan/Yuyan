@@ -278,7 +278,6 @@ internal sealed class Dashboard : Form
         var choices=Add(new ComboBox {DropDownStyle=ComboBoxStyle.DropDownList,Font=F(14)},112,15,255,32,cfg);
         choices.Items.AddRange(Options.Schemes.Select(s=>(object)s.Name).ToArray());
         choices.SelectedIndex=settings.Scheme;
-        choices.SelectedIndexChanged+=(_,_)=>{settings.Scheme=choices.SelectedIndex;SaveOptions?.Invoke();};
         Toggle("中文标点",20,57,settings.ChinesePunctuation,v=>settings.ChinesePunctuation=v,cfg);
         Toggle("繁体输出",328,57,settings.Traditional,v=>settings.Traditional=v,cfg);
         Toggle("记住本次运行中的选词",20,94,settings.Remember,v=>{settings.Remember=v;engine.ClearMemory();},cfg);
@@ -286,7 +285,14 @@ internal sealed class Dashboard : Form
         Toggle("中英混输候选",20,131,settings.English,v=>settings.English=v,cfg);
         Toggle("智能整句建议",328,131,settings.Sentence,v=>settings.Sentence=v,cfg);
         Btn("候选窗外观",18,170,131,34,()=>Go(4),false,cfg);
-        L("更换皮肤、字号和排列方式",163,170,404,34,13,false,Style.Quiet,cfg);
+        L("皮肤、字号和排列",163,170,151,34,13,false,Style.Quiet,cfg);
+        var second=Toggle("分号选第二项（全拼、模糊音）",328,170,settings.SemicolonSecond,v=>settings.SemicolonSecond=v,cfg);
+        second.Enabled=!settings.Double;
+        choices.SelectedIndexChanged+=(_,_)=>{
+            settings.Scheme=choices.SelectedIndex;
+            second.Enabled=!settings.Double;
+            SaveOptions?.Invoke();
+        };
         Btn("清除本次选词记忆",31,507,159,40,()=>{engine.ClearMemory();MessageBox.Show(this,"已清除本次选词记忆。","语燕");});
         Btn("词库与学习",204,507,140,40,()=>Go(5));
         Btn("模型检测与下载",455,507,198,40,()=>ShowSetup?.Invoke(),true);

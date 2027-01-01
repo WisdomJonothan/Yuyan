@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$Qa,
-    [string]$Apk="artifacts\Yuyan-0.1.12-Android-debug.apk",
+    [string]$Apk="artifacts\Yuyan-0.1.13-Android-debug.apk",
     [switch]$Replay,
     [switch]$Daily,
     [switch]$Personal,

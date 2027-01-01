@@ -15,7 +15,9 @@ internal sealed class VoiceWindow:Form
     private readonly Engine engine;
     private readonly TextBox draft,command,heard;
     private readonly Label status;
-    private readonly ActionButton dictate,correct,install;
+    private readonly ActionButton dictate,correct,install,dictionary,trimPeriod;
+    private readonly VoiceTerms terms;
+    private VoiceTerms.Entry proposed;
     private readonly List<string> undo=new();
     private readonly CancellationTokenSource cancel=new();
     private readonly System.Windows.Forms.Timer timer=new(){Interval=250};
@@ -42,9 +44,10 @@ internal sealed class VoiceWindow:Form
         Font=Style.Font(16*scale),ForeColor=Style.Ink,BackColor=Color.White,HideSelection=false,
         ScrollBars=h>45?ScrollBars.Vertical:ScrollBars.None},x,y,w,h);
 
-    internal VoiceWindow(Engine engine)
+    internal VoiceWindow(Engine engine,VoiceTerms terms=null)
     {
         this.engine=engine;
+        this.terms=terms??new VoiceTerms(System.IO.Path.Combine(Options.Home,"voice-terms.bin"));
         Text="语燕 · 语音草稿";BackColor=Style.Paper;StartPosition=FormStartPosition.CenterScreen;
         AutoScaleMode=AutoScaleMode.None;FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;
         using var g=CreateGraphics();
@@ -52,19 +55,25 @@ internal sealed class VoiceWindow:Form
         scale=Math.Max(.75f,Math.Min(g.DpiX/96,Math.Min((area.Height-60)/542f,(area.Width-28)/630f)));
         ClientSize=R(0,0,630,542).Size;
         Label("语音草稿",24,14,200,38,23,true);
+        dictionary=Button("语音词典",326,16,128,OpenTerms);
         install=Button("下载语音包",465,16,140,()=>_=Install());
-        Label("本机识别 · 每段最多 60 秒 · 确认后再使用",25,52,580,27,13);
+        Label("本机识别 · 每段最多 60 秒 · 确认后再使用",25,55,580,27,13);
         dictate=Button("开始听写",25,90,130,()=>_=Record(false),true);
         correct=Button("说修改指令",166,90,135,()=>_=Record(true));
         Button("整理口语",312,90,99,Polish);
         Button("Qwen 断句",422,90,106,()=>_=Punctuate());
         Button("撤销",539,90,66,Undo);
         Label("草稿",25,137,70,27,14,true);
-        Label("也可直接粘贴或手动修改",111,137,450,27,13);
+        Label("也可直接粘贴或手动修改",111,137,340,27,13);
+        trimPeriod=Button("去掉末尾句号",466,133,139,()=>Apply("去掉末尾句号"));
+        trimPeriod.Height=R(0,0,139,30).Height;
+        trimPeriod.Visible=false;
         draft=Field("草稿",25,168,580,116,5000);
-        draft.TextChanged+=(_,_)=>engine.ClearVoice();
+        draft.TextChanged+=(_,_)=>{
+            engine.ClearVoice();Suggest(null);trimPeriod.Visible=VoiceText.TrailingPeriod(draft.Text);
+        };
         Label("修改指令",25,294,93,26,14,true);
-        Label("例如「小是黄晓明的晓」「把第二个小改成晓」",123,294,483,26,13);
+        Label("例如「小是黄晓明的晓」「给三体加书名号」「结尾改成问号」",123,294,483,26,13);
         command=Field("修改指令",25,324,475,36,160);
         command.KeyDown+=(_,e)=>{if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;Apply();}};
         Button("应用",511,323,94,Apply);
@@ -86,6 +95,28 @@ internal sealed class VoiceWindow:Form
         RefreshButtons();
         status.Text=VoiceAssets.Ready?"说完后可继续听写，或单独说一句修改指令。":
             "离线普通话包约 60 MB，安装后约 123 MB。无需下载也能先试文字整理和修改。";
+        if(this.terms.Failed)status.Text="无法读取语音词典。已保留原文件，本次听写不会替换。";
+    }
+    private void Suggest(VoiceTerms.Entry entry)
+    {
+        proposed=entry;
+        dictionary.AccessibleName=dictionary.Text=entry==null?"语音词典":"记住改法";
+    }
+    private void OpenTerms()
+    {
+        if(closed||engine.Private||busy||mic!=null)return;
+        using var editor=new VoiceTermsWindow(terms,proposed,scale);
+        editor.ShowDialog(this);
+        if(!closed && editor.Changed)
+        {
+            Suggest(null);
+            status.Text="语音词典已更新，下次听写生效。当前草稿保持原样。";
+        }
+    }
+    private void Correct(string before,string after,string note,string prefix="")
+    {
+        Change(prefix+after,note+"  可撤销。");
+        if(draft.Text==prefix+after)Suggest(VoiceTerms.Difference(before,after));
     }
     private void RefreshButtons()
     {
@@ -176,31 +207,41 @@ internal sealed class VoiceWindow:Form
     }
     internal void Receive(string words,bool edit)
     {
+        if(closed||engine.Private)return;
         if(string.IsNullOrWhiteSpace(words)){status.Text="没听清，请再说一次。";return;}
+        Suggest(null);
         heard.Text=words;
         if(edit){command.Text=words;Apply();return;}
         bool split=VoiceText.Split(words,out string body,out string cmd);
         string cleaned=VoiceText.Clean(body);
-        string combined=draft.Text+(draft.TextLength>0?"\r\n":"")+cleaned;
+        string prefix=draft.Text+(draft.TextLength>0?"\r\n":"");
+        string combined=prefix+cleaned;
+        if(combined.Length>draft.MaxLength){status.Text="超出 5000 字，已保留原稿。";return;}
         if(split)
         {
             command.Text=cmd;
             if(VoiceText.Edit(cleaned,cmd,0,0,out var changed,out var message))
             {
                 Change(combined,"已保留纠正前的草稿。");
-                Change(combined.Substring(0,combined.Length-cleaned.Length)+changed,message+"  可撤销。");
+                Correct(cleaned,changed,message,prefix);
             }
             else Change(combined,message);
         }
-        else Change(combined,"已整理口语，请核对姓名、时间和数字。");
+        else
+        {
+            var converted=terms.Apply(cleaned,out int count);
+            Change(combined,"已整理口语，请核对姓名、时间和数字。");
+            if(count>0)Change(prefix+converted,"语音词典替换了 "+count+" 处。点「撤销」可还原本段。");
+        }
     }
-    private void Apply()
+    private void Apply()=>Apply(command.Text);
+    private void Apply(string instruction)
     {
         if(closed||engine.Private)return;
-        if(command.Text.Trim() is "撤销" or "撤回" or "撤销上一步"){Undo();return;}
-        if(command.Text.Trim() is "去掉口癖" or "整理口语"){Polish();return;}
-        if(VoiceText.Edit(draft.Text,command.Text,draft.SelectionStart,draft.SelectionLength,out var result,out var message))
-            Change(result,message+"  可撤销。");
+        if(instruction.Trim() is "撤销" or "撤回" or "撤销上一步"){Undo();return;}
+        if(instruction.Trim() is "去掉口癖" or "整理口语"){Polish();return;}
+        if(VoiceText.Edit(draft.Text,instruction,draft.SelectionStart,draft.SelectionLength,out var result,out var message))
+            Correct(draft.Text,result,message);
         else status.Text=message;
     }
     private void Polish()
@@ -209,7 +250,7 @@ internal sealed class VoiceWindow:Form
         if(VoiceText.Split(original,out var body,out var cmd))
         {
             command.Text=cmd;
-            if(VoiceText.Edit(body,cmd,0,0,out var result,out var note))Change(VoiceText.Clean(result),note);
+            if(VoiceText.Edit(body,cmd,0,0,out var result,out var note))Correct(body,VoiceText.Clean(result),note);
             else status.Text=note;
         }
         else Change(VoiceText.Clean(original),"已检查口癖和重复起头，请核对原意。");

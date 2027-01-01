@@ -121,9 +121,9 @@ class Transport {
     if (!TransactNamedPipe(pipe, const_cast<Request*>(&req), sizeof(req), &reply, sizeof(reply), &bytes, &ov)) {
         if (GetLastError() != ERROR_IO_PENDING) return false;
         if (WaitForSingleObject(event, req.operation == Reset ? 24 : 120) != WAIT_OBJECT_0) {
+            // The reply can win the race with cancellation. Drain the operation
+            // once below and validate a completed reply as usual.
             CancelIoEx(pipe, &ov);
-            GetOverlappedResult(pipe, &ov, &bytes, TRUE);
-            return false;
         }
     }
     if (!GetOverlappedResult(pipe, &ov, &bytes, TRUE)) return false;

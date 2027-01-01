@@ -2,7 +2,11 @@
 
 An offline Chinese Pinyin input method for Windows and Android, with an iOS keyboard extension available as source.
 
-[Try the keyboard](https://wisdomjonothan.github.io/Yuyan/) · [Download v0.1.12](https://github.com/WisdomJonothan/Yuyan/releases/tag/v0.1.12) · [简体中文](README.md)
+[Try the keyboard](https://wisdomjonothan.github.io/Yuyan/) · [Download v0.1.13](https://github.com/WisdomJonothan/Yuyan/releases/tag/v0.1.13) · [简体中文](README.md)
+
+Windows can remember corrections you explicitly save in the [voice dictionary](docs/voice-terms.png). An optional keyword limits a replacement to the same sentence. You can also remove a final period or dictate punctuation edits. In full Pinyin, enable the optional semicolon shortcut to pick the second candidate.
+
+On Android, backspace over a freshly committed Chinese word and tap the restore button to recover the original Pinyin or T9 keys. This needs a text field that reports cursor changes. Long-press the Chinese full stop for a decimal point or the comma for a list separator.
 
 [![Typing 路上注意安全 with six digits](docs/try.png)](https://wisdomjonothan.github.io/Yuyan/#9-240)
 
@@ -16,4 +20,4 @@ Type **579927** on the nine-key pad or **lszyaq** on the letter keyboard. Tap th
 
 Mobile ranking uses a local dictionary, sentence scoring and precomputed Qwen3 0.6B associations. Windows can optionally use a local Ollama instance. A late suggestion needs explicit acceptance.
 
-See the [build guide](docs/build.md), [iOS instructions](docs/ios.md), [privacy notes](docs/privacy.md), [benchmark limitations](docs/0.1.12.md) and [source licenses](NOTICE.md). Most documentation is in Chinese. When reporting an issue, please use a fictional example and leave out personal input data.
+See the [build guide](docs/build.md), [iOS instructions](docs/ios.md), [privacy notes](docs/privacy.md), [benchmark limitations](docs/0.1.13.md) and [source licenses](NOTICE.md). Most documentation is in Chinese. When reporting an issue, please use a fictional example and leave out personal input data.
