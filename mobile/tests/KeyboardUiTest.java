@@ -252,6 +252,70 @@ public final class KeyboardUiTest {
         ime.info.imeOptions=EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
         input(InputType.TYPE_CLASS_TEXT);spell("lszyaq");assertNull(find(keyboard,label));
     }
+    private void idiomPrefix(boolean nine){
+        ime.getSharedPreferences("settings",Context.MODE_PRIVATE).edit()
+            .putBoolean("nine",nine).putString("phrases","hl 画龙").commit();
+        input(InputType.TYPE_CLASS_TEXT);
+        if(nine)digits(Decoder.digits("hl"));else spell("hl");
+        press("画龙");
+    }
+    @Test public void idiomTailAcceptsOnlyOneExplicitTap()throws Exception{
+        for(boolean nine:new boolean[]{false,true}){
+            idiomPrefix(nine);
+            TextView idle=find(keyboard,"续 点睛");assertNotNull(idle);
+            assertEquals("画龙",ime.output.toString());
+            if(nine)digits(Decoder.digits("di"));else spell("di");
+            idle.performClick();assertEquals("画龙",ime.output.toString());
+            TextView typed=find(keyboard,"续 点睛");assertNotNull(typed);
+            assertEquals("续写 点睛",typed.getContentDescription());
+            ime.reject=true;typed.performClick();
+            assertEquals("画龙",ime.output.toString());
+            assertEquals(nine?Decoder.digits("di"):"di",field("code").get(ime));
+            ime.reject=false;typed.performClick();typed.performClick();
+            assertEquals("画龙点睛",ime.output.toString());
+            assertEquals("",field("code").get(ime));
+            ime.output.setLength(0);
+        }
+    }
+    @Test public void idiomSpaceAndSentenceBoundaries()throws Exception{
+        idiomPrefix(false);press("续 点睛");
+        assertEquals("画龙点睛",ime.output.toString());
+        ime.output.setLength(0);idiomPrefix(false);
+        press("语燕  ·  空格");assertEquals("画龙 ",ime.output.toString());
+        assertNull(find(keyboard,"续 点睛"));
+        ime.output.setLength(0);idiomPrefix(false);spell("di");
+        String first=((Decoder.Word)((java.util.List<?>)field("choices").get(ime)).get(0)).text;
+        press("语燕  ·  空格");assertEquals("画龙"+first,ime.output.toString());
+        idiomPrefix(false);press("，");spell("di");assertNull(find(keyboard,"续 点睛"));
+        idiomPrefix(false);spell("xu");assertNull(find(keyboard,"续 点睛"));
+        idiomPrefix(false);press("中");assertNull(find(keyboard,"续 点睛"));
+    }
+    @Test public void idiomRejectsStaleContextAndPrivateFields()throws Exception{
+        String label="续 点睛";
+        idiomPrefix(false);
+        TextView stale=find(keyboard,label);assertNotNull(stale);
+        ime.onUpdateSelection(2,2,0,0,-1,-1);
+        stale.performClick();assertEquals("画龙",ime.output.toString());
+        assertNull(find(keyboard,label));
+        SharedPreferences settings=ime.getSharedPreferences("settings",Context.MODE_PRIVATE);
+        for(int type:new int[]{InputType.TYPE_CLASS_TEXT,InputType.TYPE_CLASS_PHONE,
+                InputType.TYPE_CLASS_NUMBER,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD,
+                InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS}){
+            idiomPrefix(false);stale=find(keyboard,label);assertNotNull(stale);
+            int writes=ime.attempts;
+            input(type);stale.performClick();
+            assertEquals(writes,ime.attempts);assertNull(find(keyboard,label));
+        }
+        idiomPrefix(false);stale=find(keyboard,label);
+        settings.edit().putBoolean("private",true).commit();
+        int writes=ime.attempts;stale.performClick();assertEquals(writes,ime.attempts);
+        settings.edit().putBoolean("private",false).putBoolean("suggest",false).commit();
+        idiomPrefix(false);assertNull(find(keyboard,label));
+        settings.edit().putBoolean("suggest",true).commit();
+        ime.info.imeOptions=EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+        input(InputType.TYPE_CLASS_TEXT);spell("hl");assertNull(find(keyboard,"画龙"));
+        assertNull(find(keyboard,label));
+    }
     @Test public void changeWordBoundaryAndKeepOtherWords()throws Exception{
         Decoder model=(Decoder)field("model").get(ime);
         for(boolean nine:new boolean[]{false,true}){

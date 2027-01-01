@@ -10,14 +10,14 @@ using Timer = System.Windows.Forms.Timer;
 [assembly: AssemblyTitle("语燕拼音")]
 [assembly: AssemblyProduct("Yuyan")]
 [assembly: AssemblyCompany("Yuyan contributors")]
-[assembly: AssemblyVersion("0.1.11.0")]
-[assembly: AssemblyFileVersion("0.1.11.0")]
+[assembly: AssemblyVersion("0.1.12.0")]
+[assembly: AssemblyFileVersion("0.1.12.0")]
 
 namespace Yuyan;
 
 internal static class Program
 {
-    internal const string Version = "0.1.11";
+    internal const string Version = "0.1.12";
 #if YUYAN_PREVIEW
     internal static readonly bool PracticeOnly = true;
 #else
@@ -153,6 +153,7 @@ internal sealed class Host : ApplicationContext
         engine.Refresh+=QueuePaint;
         popup.Chosen+=OnChoice;
         idle.Tick+=(_,_)=>{
+            engine.ExpireVoice();
             if (elapsed.ElapsedMilliseconds>450)engine.FlushLearned();
             if (toast && elapsed.ElapsedMilliseconds>870) { toast=false; popup.Hide(); }
             if (!preview && active.Pid!=0 && (!active.IsFront || !active.ValidWindow())) { Reset(); return; }
@@ -192,6 +193,7 @@ internal sealed class Host : ApplicationContext
     {
         var menu=new ContextMenuStrip{ShowImageMargin=false,Font=new Font("Microsoft YaHei UI",10)};
         menu.Items.Add(Program.Title+" · 试打",null,(_,_)=>{panel.Go(0);panel.Reveal();});
+        menu.Items.Add("语音草稿",null,(_,_)=>panel.OpenVoice());
         menu.Items.Add("输入设置",null,(_,_)=>{panel.Go(1);panel.Reveal();});
         menu.Items.Add("词库与学习",null,(_,_)=>{panel.Go(5);panel.Reveal();});
         menu.Items.Add("候选窗外观",null,(_,_)=>{panel.Go(4);panel.Reveal();});
@@ -237,6 +239,7 @@ internal sealed class Host : ApplicationContext
     }
     private void ChangePrivacy(bool value)
     {
+        if(value)panel.CloseVoice();
         Reset();engine.SetPrivate(value);privacy.Checked=value;
         tray.Text=Program.Title+(value ? " · 隐私模式" : " · 双击打开");
         panel.UpdateState();
@@ -337,7 +340,7 @@ internal sealed class Host : ApplicationContext
             tray.Visible=false;
             tray.ContextMenuStrip.Dispose();tray.Icon.Dispose();tray.Dispose();
             popup.Dispose();
-            panel.AllowClose=true;panel.Dispose();
+            panel.CloseVoice();panel.AllowClose=true;panel.Dispose();
             idle.Dispose();refine.Dispose();
             predictor.Dispose();rime.Dispose();
         }

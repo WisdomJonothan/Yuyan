@@ -172,6 +172,7 @@ internal sealed class Dashboard : Form
         L("空格  首选      1–5  选词      Tab  采纳建议      回车  原文",18,162,504,32,13,false,Style.Quiet,box);
         Btn("清空",532,162,70,32,()=>Example("",""),false,box);
         L("试试这些",31,340,300,31,17,true);
+        Btn("语音草稿",517,333,136,36,OpenVoice,true);
         Btn("huifu   ·   同音选词",31,382,194,45,()=>Example("医生说我的身体正在逐渐","huifu"));
         Btn("srf   ·   简拼",237,382,190,45,()=>Example("","srf"));
         Btn("orq   ·   今天的日期",440,382,213,45,()=>Example("","orq"));
@@ -186,6 +187,16 @@ internal sealed class Dashboard : Form
             Btn("查看帮助",491,28,110,40,()=>Go(3),true,note);
         }
     }
+
+    private VoiceWindow voice;
+    internal void OpenVoice()
+    {
+        if(engine.Private){MessageBox.Show(this,"隐私模式已停用语音草稿。","语燕");return;}
+        if(voice==null || voice.IsDisposed) voice=new VoiceWindow(engine);
+        voice.Show();voice.WindowState=FormWindowState.Normal;voice.Activate();
+    }
+
+    internal void CloseVoice(){voice?.Close();voice=null;}
 
     internal void Example(string prefix,string code)
     {

@@ -40,10 +40,12 @@ try {
     $src=Get-ChildItem -File -Path mobile\android\src -Recurse -Filter '*.java' | ForEach-Object {$_.FullName}
     & $javac "-J-Duser.language=en" -encoding UTF-8 --release 8 -cp $android -d "$build\classes" @src
     Assert-AndroidExit "Java compilation"
-    & $javac --release 8 -encoding UTF-8 -cp "$build\classes" -d "$build\tests" mobile\tests\TestDecoder.java
+    & $javac --release 8 -encoding UTF-8 -cp "$build\classes" -d "$build\tests" mobile\tests\TestDecoder.java mobile\tests\TestIdioms.java
     Assert-AndroidExit "Test compilation"
     & $java "-Dfile.encoding=UTF-8" -cp "$build\classes;$build\tests" TestDecoder out\mobile out\data\joins.bin
     Assert-AndroidExit "Keyboard test"
+    & $java "-Dfile.encoding=UTF-8" -cp "$build\classes;$build\tests" io.github.wisdomjonothan.yuyan.TestIdioms data\idioms.tsv
+    Assert-AndroidExit "Idiom hints"
     & $jar cf "$build\classes.jar" -C "$build\classes" .
     Assert-AndroidExit "Jar"
     & $java -Xmx512m -cp "$kit\lib\d8.jar" com.android.tools.r8.D8 --release --min-api 26 --lib $android --output "$build\dex" "$build\classes.jar"
@@ -67,13 +69,13 @@ try {
     Assert-AndroidExit "Zipalign"
     $store=$env:YUYAN_KEYSTORE
     $aliasName="yuyan"
-    $releaseName="Yuyan-0.1.11-Android.apk"
+    $releaseName="Yuyan-0.1.12-Android.apk"
     $passArg="env:YUYAN_STORE_PASS"
     if(!$Release){
         New-Item -ItemType Directory -Force -Path .cache | Out-Null
         $store=if($Preview){".cache\preview.p12"}else{".cache\debug.p12"}
         $passArg="pass:android"
-        $releaseName="Yuyan-0.1.11-Android-debug.apk"
+        $releaseName="Yuyan-0.1.12-Android-debug.apk"
         if($Preview){$releaseName="Yuyan-Android-Preview.apk"}
         if(!(Test-Path -LiteralPath $store)){
             & $keytool -genkeypair -storetype PKCS12 -keystore $store -storepass android -keypass android -alias $aliasName -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Android Debug, O=Android, C=US"

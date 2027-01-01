@@ -30,6 +30,7 @@ try {
         }
         $options += "/resource:out\data\readings.tsv,Yuyan.Readings.tsv"
         $options += "/resource:data\initials.tsv,Yuyan.Initials.tsv"
+        $options += "/resource:data\idioms.tsv,Yuyan.Idioms.tsv"
         if (Test-Path -LiteralPath "data\sentence.bin") {
             if ((Get-Item -LiteralPath "data\sentence.bin").Length -ne 1708816) {
                 throw "Invalid Windows sentence model size."

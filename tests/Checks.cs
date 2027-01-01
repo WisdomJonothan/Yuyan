@@ -595,6 +595,53 @@ internal static class Checks
         Console.WriteLine("Multiple corrections, undo and in-sentence preferences passed.");
     }
 
+    private static void VoiceChecks(Rime rime)
+    {
+        foreach(var text in new[]{"通知小明，小是黄晓明的晓","通知小明小事黄晓明的小"})
+        {
+            Check(VoiceText.Split(text,out var body,out var command)&&body=="通知小明" &&
+                VoiceText.Edit(body,command,0,0,out var result,out _)&&result=="通知晓明","spoken homophone correction");
+        }
+        Check(VoiceText.Split("明天下午三点，不对，是四点开会",out var original,out var correction) &&
+            VoiceText.Edit(original,correction,0,0,out var corrected,out _) && corrected=="明天下午四点开会","clock self correction");
+        Check(VoiceText.Split("通知章老师，章是弓长张",out var name,out var shape) &&
+            VoiceText.Edit(name,shape,0,0,out var surname,out _) && surname=="通知张老师","surname spelling");
+        foreach(var item in new[]{
+            ("通知小明","小事黄晓明的小","通知晓明"),
+            ("周三见","不是周三，是周四","周四见"),
+            ("通知小明","把小改成黄晓明的晓","通知晓明"),
+            ("通知小明","把小改成晓","通知晓明"),
+            ("通知章先生","章是弓长张","通知张先生"),
+            ("请联系张老师","张是立早章","请联系章老师"),
+            ("他在路上","把他改成女字旁的她","她在路上"),
+            ("小王和小明","把第二个小改成晓","小王和晓明"),
+            ("小王和小明","把最后一个小换成晓","小王和晓明"),
+            ("周三三点开会","把三点改成四点","周三四点开会"),
+            ("集合地点","在地点后面加上东门","集合地点东门"),
+            ("按时开会","在开会前面加上到场","按时到场开会"),
+            ("请收下","开头加上您好","您好请收下"),
+            ("通知小明。另发消息。","删除最后一句","通知小明。"),
+            ("通知小明。另发消息。","整理成列表","1. 通知小明\r\n2. 另发消息")})
+            Check(VoiceText.Edit(item.Item1,item.Item2,0,0,out string result,out _) && result==item.Item3,"edit "+item.Item2+" -> "+result);
+        Check(!VoiceText.Edit("小王和小明","小是黄晓明的晓",0,0,out var unchanged,out _) && unchanged=="小王和小明","ambiguous untouched");
+        Check(VoiceText.Edit("小王和小明","小是黄晓明的晓",3,1,out var selected,out _) && selected=="小王和晓明","selected correction");
+        Check(!VoiceText.Edit("下午四点","把上午改成晚上",0,0,out _,out _),"missing untouched");
+        Check(!VoiceText.Split("他说这是漂亮的花",out _,out _),"no instruction");
+        Check(VoiceText.Clean("嗯，呃，我们我们不取消，明天 3.15 元。")=="我们不取消，明天 3.15 元。","filler and stutter");
+        Check(VoiceText.Clean("第一点通知第二点排班")=="第一点通知\r\n第二点排班","numbered draft");
+        Check(VoiceText.Clean("那个项目不能延期，预算是 1000 元")=="那个项目不能延期，预算是 1000 元","no overclean");
+        Check(VoiceText.OnlyPunctuation("小明不要去","小明，不要去。") && !VoiceText.OnlyPunctuation("小明不要去","小明要去。") &&
+            !VoiceText.OnlyPunctuation("价格1200元","价格12，00元"),"model punctuation guard");
+        var e=new Engine(rime,new Options{Model=false},null);
+        Check(!e.StageVoice(new string('字',257)) && e.StageVoice("通知晓明"),"draft limit");
+        e.SetCode("oyy");
+        Check(e.Hint=="送入语音草稿" && e.Handle(Keys.Tab).Text=="通知晓明" && e.Context=="","manual draft commit");
+        e.SetCode("oyy");Check(e.Hint!="送入语音草稿","one-use draft");
+        e.StageVoice("通知晓明");e.SetPrivate(true);Check(!e.StageVoice("私密"),"private guard");
+        e.SetPrivate(false);e.SetCode("oyy");Check(e.Hint!="送入语音草稿","private transition");
+        Console.WriteLine("Voice cleanup, editing, punctuation and one-use draft checks passed.");
+    }
+
     private static void RepeatChecks(Rime rime)
     {
         var opts=new Options{Model=false,Learn=true,RepeatChoice=true,ContextRank=false};
@@ -691,6 +738,76 @@ internal static class Checks
         Check(engine.Hint=="","no full-spelling hints in double pinyin");
         opts.Scheme=0;engine.Reload();
         Console.WriteLine($"Offline chat, initials and spelling repair passed ({ChatPhrases.Shared.Count} spellings).");
+    }
+
+    private static void IdiomChecks(Rime rime)
+    {
+        var sample=new Idioms(new StringReader(
+            "画龙点睛\thua'long'dian'jing\n一心一意\tyi'xin'yi'yi\n一心一德\tyi'xin'yi'de\n"+
+            "冰冻三尺非一日之寒\tbing'dong'san'chi'fei'yi'ri'zhi'han\n一日之计在于晨\tyi'ri'zhi'ji'zai'yu'chen\n"+
+            "坏数据呀\thuai'shu\n乱码?字\tluan'ma'a'zi\n"));
+        Check(sample.Count==5,"ignore malformed idiom rows");
+        Check(sample.Suggest("一心","yi")=="" && sample.Suggest("一心","yd")=="一德",
+            "only an unambiguous continuation is allowed");
+        Check(sample.Suggest("古人说冰冻三尺非一日","zhi")=="之寒","longest matching context first");
+        Check(sample.Suggest("冰冻三尺非一日","zhiji")=="之计在于晨","shorter context with matching spelling");
+        Check(sample.Retain("画","龙")=="画龙" && sample.Retain("画龙","，")=="" &&
+            sample.Retain("画龙","第七号")=="","offline retention limited to a known prefix");
+        foreach(string raw in new[]{"d","dx","di'anj","dian''j","'dj","dianjingx"})
+            Check(sample.Suggest("画龙",raw)=="","reject incompatible spelling "+raw);
+        if(Idioms.Shared.Count==0)return;
+        var opts=new Options { Model=false,Remember=false };
+        var e=new Engine(rime,opts,null);
+        e.SetCode("dj");
+        var numbered=e.Choices.Select(c=>c.Text).ToArray();
+        string ordinary=e.Handle(Keys.Space).Text;
+        e.Example("这句话可以画龙","dj");
+        Check(e.CanSuggest && e.Context=="画龙" && e.Hint=="点睛" &&
+            numbered.SequenceEqual(e.Choices.Select(c=>c.Text)),"local hint preserves numbering");
+        Check(e.Handle(Keys.Space).Text==ordinary,"idioms never replace space");
+        e.Reset();
+        opts.Phrases["hh"]="画"; opts.Phrases["ll"]="龙";
+        foreach(string key in new[]{"hh","ll"})
+        {
+            e.SetCode(key);
+            Check(e.Handle(Keys.Space).Text==opts.Phrases[key] && e.CanSuggest,"retain split commits for TSF reset");
+        }
+        opts.Phrases.Clear();
+        e.Handle(Keys.D);e.Extend("j");
+        Check(e.Hint=="点睛" && e.Handle(Keys.Tab).Text=="点睛","rapid letters after two commits");
+        foreach(string raw in new[]{"dj","d'j","di","dian'j","dianjing"})
+        {
+            e.Example("画龙",raw);
+            Check(e.Hint=="点睛" && e.Handle(Keys.Tab).Text=="点睛" && !e.Composing,"suffix only "+raw);
+        }
+        e.Example("画龙点","j");
+        Check(e.Click(-1).Text=="睛","one final character after a long prefix");
+        e.Example("画龙","dj");e.Handle(Keys.Left);
+        Check(e.Hint=="","no offer in middle");
+        e.Handle(Keys.End);e.Handle(Keys.PageDown);
+        Check(e.Page==1 && e.Hint=="","page boundary");
+        e.Handle(Keys.PageUp);Check(e.Hint=="点睛","restore unchanged offer");
+        e.Reset();e.SetCode("dj");Check(e.Hint!="点睛","focus reset drops context");
+        opts.Phrases["dj"]="快捷优先";e.Example("画龙","dj");
+        Check(e.Hint=="" && e.Handle(Keys.Space).Text=="快捷优先","respect user shortcut");
+        opts.Phrases.Clear();
+        e.SetPrivate(true);e.Example("画龙","dj");
+        Check(!e.CanSuggest && e.Context=="" && e.Hint=="","private idiom boundary");
+        e.SetPrivate(false);
+        opts.Completion=false;e.Example("画龙","dj");
+        Check(e.Context=="" && e.Hint=="","no local retention with completion off");
+        opts.Completion=true;opts.Scheme=3;e.Reload();e.Example("画龙","dj");
+        Check(e.Hint=="" && e.Context=="","do not interpret double pinyin as initials");
+        opts.Scheme=0;opts.Model=true;e.Reload();
+        foreach(string boundary in new[]{"画龙，","画、龙","画。龙","画龙！","画龙 "})
+        {
+            e.Example(boundary,"dj");
+            Check(e.Hint!="点睛","punctuation boundary");
+        }
+        e.Example("画龙","dj");
+        e.Apply(new Prediction(e.Context,"点击",new(){{"点击",.99}},1));
+        Check(e.Hint=="点睛","late model result leaves idiom offer alone");
+        Console.WriteLine($"Offline idiom checks passed ({Idioms.Shared.Count} expressions).");
     }
 
     private static void Fuzz(Engine engine)
@@ -831,6 +948,8 @@ internal static class Checks
                     "missing embedded data/sentence.bin or data/association.bin");
             if(args.Contains("--require-chat"))
                 Check(ChatPhrases.Shared.Count>0,"missing embedded data/chat.tsv");
+            if(args.Contains("--require-idioms"))
+                Check(Idioms.Shared.Count>0,"missing embedded data/idioms.tsv");
             if(SentenceModel.Shared!=null)
             {
                 var scorer=new SentenceModel.Scorer(SentenceModel.Shared);
@@ -854,9 +973,11 @@ internal static class Checks
             WordChecks(rime);
             PreferenceChecks(rime);
             RepeatChecks(rime);
+            VoiceChecks(rime);
             MultiChecks(rime);
             VowelBoundaries(rime);
             if(ChatPhrases.Shared.Count>0)ChatChecks(rime);
+            IdiomChecks(rime);
             options.Remember = false;
             Basic(engine,"typing");Basic(engine,"holdout");
             if(args.Contains("--external"))Basic(engine,"tatoeba");

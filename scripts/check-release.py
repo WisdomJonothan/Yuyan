@@ -9,9 +9,9 @@ artifacts=root/"artifacts"
 cli=argparse.ArgumentParser()
 cli.add_argument("--preview",action="store_true",help="Verify local trial packages separately from the release")
 preview=cli.parse_args().preview
-files=[artifacts/("Yuyan-0.1.11-"+n) for n in ("Windows-x64-Setup.exe","Windows-x64-Portable.zip")]
-files.append(artifacts/("Yuyan-Android-Preview.apk" if preview else "Yuyan-0.1.11-Android.apk"))
-files.append(artifacts/"Yuyan-0.1.11-iOS-Source.zip")
+files=[artifacts/("Yuyan-0.1.12-"+n) for n in ("Windows-x64-Setup.exe","Windows-x64-Portable.zip")]
+files.append(artifacts/("Yuyan-Android-Preview.apk" if preview else "Yuyan-0.1.12-Android.apk"))
+files.append(artifacts/"Yuyan-0.1.12-iOS-Source.zip")
 setup,portable,apk,ios=files
 payload=root/"out/payload.zip"
 with zipfile.ZipFile(payload) as w, zipfile.ZipFile(apk) as a, zipfile.ZipFile(ios) as i, zipfile.ZipFile(portable) as z:
@@ -37,6 +37,7 @@ with zipfile.ZipFile(payload) as w, zipfile.ZipFile(apk) as a, zipfile.ZipFile(i
         if not painting.startswith(b"\xff\xd8") or any(painting not in folder.read("Yuyan.exe") for folder in (z,w)):
             raise ValueError("Missing built-in artwork "+art)
     verify(z,"QuickStart.txt","docs/preview.md")
+    verify(a,"assets/idioms.tsv","data/idioms.tsv")
     if z.read("Yuyan.exe")==w.read("Yuyan.exe"):
         raise ValueError("Portable app must be compiled in practice-only mode")
     for name in expected-{"Yuyan.exe","QuickStart.txt"}:

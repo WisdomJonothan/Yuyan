@@ -31,6 +31,7 @@ public class YuyanIME extends InputMethodService {
     private Decoder model;
     private TermLexicon terms;
     private ChatPhrases chat;
+    private IdiomHints idioms;
     private int stripVersion;
     private PersonalWords learned;
     private Decoder.Word personal;
@@ -66,6 +67,12 @@ public class YuyanIME extends InputMethodService {
             android.util.Log.w("Yuyan","Optional chat phrases unavailable",e);return null;
         }
     }
+    private IdiomHints loadIdioms(){
+        try{return new IdiomHints(getAssets().open("idioms.tsv"));}
+        catch(IOException e){
+            android.util.Log.w("Yuyan","Optional idiom table unavailable",e);return null;
+        }
+    }
     private TermLexicon loadTerms() {
         try{return new TermLexicon(getAssets().open("terms.tsv"));}
         catch(IOException e){
@@ -93,6 +100,7 @@ public class YuyanIME extends InputMethodService {
                 catch(IOException e){android.util.Log.w("Yuyan","Optional sentence model unavailable",e);}
                 TermLexicon packs=loadTerms();
                 ChatPhrases hints=loadChat();
+                IdiomHints sayings=loadIdioms();
                 for(char digit='2';digit<='9';digit++)loaded.lookup(String.valueOf(digit),"","");
                 Map<String,String[]> extra=new HashMap<>();
                 try(BufferedReader reader=new BufferedReader(new InputStreamReader(getAssets().open("symbols.tsv"),StandardCharsets.UTF_8))){
@@ -102,7 +110,7 @@ public class YuyanIME extends InputMethodService {
                         if(!s.startsWith("#")&&a.length>1)extra.put(a[0],Arrays.copyOfRange(a,1,a.length));
                     }
                 }
-                handler.post(()->{if(!dead){model=loaded;terms=packs;chat=hints;symbols.putAll(extra);refresh();}});
+                handler.post(()->{if(!dead){model=loaded;terms=packs;chat=hints;idioms=sayings;symbols.putAll(extra);refresh();}});
             }catch(IOException|RuntimeException e){
                 android.util.Log.w("Yuyan","Packaged lexicon unavailable",e);
                 handler.post(()->{failed=true;if(!dead)refresh();});
@@ -317,6 +325,12 @@ public class YuyanIME extends InputMethodService {
     public void onFinishInput(){active=false;learned=null;stopDelete();reset();super.onFinishInput();}
     public void onUpdateSelection(int oldStart,int oldEnd,int start,int end,int cs,int ce){
         super.onUpdateSelection(oldStart,oldEnd,start,end,cs,ce);
+        // A cursor move invalidates recalled text even during the short
+        // grace period for an editor's own selection notifications.
+        if(!previous.isEmpty() && (start!=oldStart || end!=oldEnd) &&
+                (start!=expectedSelection || start!=end)){
+            previous="";drawStrip();
+        }
         if(start!=expectedSelection && start!=oldStart && SystemClock.uptimeMillis()-lastCommit>150 &&
             (!previous.isEmpty()||!code.isEmpty())){
             boolean was=expanded;reset();if(isInputViewShown()){drawStrip();if(was)drawKeys();}
@@ -332,6 +346,7 @@ public class YuyanIME extends InputMethodService {
     }
 
     private void reset(){
+        stripVersion++;
         code="";caret=0;filter="";previous="";choices.clear();expanded=false;
         clearRepairs();if(model!=null)model.clearPath();
     }
@@ -567,28 +582,74 @@ public class YuyanIME extends InputMethodService {
             drawStrip();if(expanded)drawKeys();return true;
         });
     }
+    // The only input to a continuation is the Han suffix committed by this
+    // keyboard in the current field. No surrounding document text is read.
+    private boolean ordinaryText(){
+        if(dead || !active || !chinese || page!=TYPE || incognito || secret || numeric ||
+                prefs.getBoolean("private",false))return false;
+        EditorInfo info=getCurrentInputEditorInfo();
+        if(info==null || (info.inputType&InputType.TYPE_MASK_CLASS)!=InputType.TYPE_CLASS_TEXT ||
+                (info.imeOptions&EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)!=0 ||
+                (info.inputType&InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)!=0)return false;
+        switch(info.inputType&InputType.TYPE_MASK_VARIATION){
+            case InputType.TYPE_TEXT_VARIATION_NORMAL:
+            case InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE:
+            case InputType.TYPE_TEXT_VARIATION_LONG_MESSAGE:
+            case InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT:return true;
+            default:return false;
+        }
+    }
+    private boolean canContinue(){
+        return !previous.isEmpty() && suggest && prefs.getBoolean("suggest",true)
+                && SystemClock.uptimeMillis()-lastCommit<=30000 && ordinaryText();
+    }
+    private boolean associations(int height){
+        if(!canContinue())return false;
+        String tail=idioms==null?"":idioms.suffix(previous,"");
+        List<String> regular=model==null?Collections.emptyList():model.after(previous);
+        if(tail.isEmpty()&&regular.isEmpty())return false;
+        int version=stripVersion;
+        LinearLayout line=row(strip,height);
+        LinearLayout group=scrolling(line);
+        if(!tail.isEmpty()){
+            TextView hint=chip(group,"续 "+tail,true,18,()->{
+                if(version==stripVersion&&canContinue()&&commit(tail))drawStrip();
+            });
+            hint.setContentDescription("续写 "+tail);
+        }
+        for(String item:regular)if(!item.equals(tail))
+            chip(group,item,false,18,()->{
+                if(version==stripVersion&&canContinue()&&commit(item))drawStrip();
+            });
+        TextView end=button("×",20,quiet,bg,()->{previous="";drawStrip();});
+        end.setContentDescription("结束联想");line.addView(end,new LinearLayout.LayoutParams(dp(42),-1));
+        return true;
+    }
     // Chat completions have their own buttons. They do not displace ordinary
     // candidates, bind to space, pin a phrase or teach a partial spelling.
     private void chatButtons(LinearLayout pre){
-        if(chat==null || !active || secret || incognito || expanded || code.length()<3 || caret!=code.length()
+        if(!ordinaryText() || expanded || code.isEmpty() || caret!=code.length()
                 || repairs!=null || revised!=null || correction!=null || personal!=null || !filter.isEmpty()
-                || code.indexOf('\'')>=0 || !prefs.getBoolean("chatHints",true)
+                || code.indexOf('\'')>=0
                 || (nine?digitPhrases.containsKey(code):shortcut()!=null))return;
+        String tail=idioms!=null&&canContinue()?idioms.suffix(previous,code):"";
+        boolean continuation=!tail.isEmpty();
+        if(!continuation && (chat==null || code.length()<3 || !prefs.getBoolean("chatHints",true)))return;
         String first=choices.isEmpty()?"":choices.get(0).text;
         int width=getResources().getConfiguration().screenWidthDp;
         if(hand!=0)width=Math.min(width-46,348);
         // Reserve space for the raw spelling, correction and cancel buttons.
         int available=dp(width-99-Math.max(80,Math.min(155,28+code.length()*9)));
         int version=stripVersion;
-        List<String> offers=chat.suggest(code,first,model);
+        List<String> offers=continuation?Collections.singletonList(tail):chat.suggest(code,first,model);
         // The raw spelling remains scrollable. Give a long completion enough
         // space to be checked without hiding correction or cancel.
-        if(code.length()>=10 && offers.size()==1)available=dp(width-99-80);
+        if((continuation||code.length()>=10) && offers.size()==1)available=dp(width-99-80);
         if(strip.getWidth()>0)available=Math.min(available,strip.getWidth()-dp(99+80));
         for(String phrase:offers){
             TextView hint=button("续 "+phrase,14,ink,mint,()->{
-                if(version!=stripVersion || !active || secret || incognito || code.isEmpty()
-                        || prefs.getBoolean("private",false) || !prefs.getBoolean("chatHints",true)
+                if(version!=stripVersion || !ordinaryText() || code.isEmpty()
+                        || (continuation?!canContinue():!prefs.getBoolean("chatHints",true))
                         || !commit(phrase))return;
                 clearRepairs();consumePrefix(code.length());drawStrip();
             });
@@ -599,7 +660,7 @@ public class YuyanIME extends InputMethodService {
             }
             if(space>available)break;
             available-=space;
-            hint.setContentDescription("补全为 "+phrase);
+            hint.setContentDescription((continuation?"续写 ":"补全为 ")+phrase);
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(space-dp(4),-1);
             lp.setMargins(dp(4),dp(2),0,dp(2));pre.addView(hint,lp);
         }
@@ -734,13 +795,7 @@ public class YuyanIME extends InputMethodService {
             if(!nine)chip(candidates,code,false,16,this::commitLiteral);
             TextView more=button(expanded?"⌃":"⌄",23,accent,bg,()->{if(!choices.isEmpty()){repairs=null;expanded=!expanded;refresh();}});
             more.setContentDescription(expanded?"收起候选":"展开候选");line.addView(more,new LinearLayout.LayoutParams(dp(43),-1));
-        }else if(!incognito && suggest && model!=null && !previous.isEmpty() && page==TYPE && chinese && !model.after(previous).isEmpty()){
-            LinearLayout line=row(strip,height);
-            LinearLayout group=scrolling(line);
-            for(String item:model.after(previous))chip(group,item,false,18,()->{commit(item);drawStrip();});
-            TextView end=button("×",20,quiet,bg,()->{previous="";drawStrip();});
-            end.setContentDescription("结束联想");line.addView(end,new LinearLayout.LayoutParams(dp(42),-1));
-        }else{
+        }else if(!associations(height)){
             LinearLayout line=row(strip,height);
             if(!secret){
                 plain(line,nine?"26 键":"九键",this::flipLayout);
@@ -780,13 +835,15 @@ public class YuyanIME extends InputMethodService {
     private boolean commit(String value){
         InputConnection c=getCurrentInputConnection();
         if(c==null || value.isEmpty() || !c.commitText(value,1))return false;
-        lastCommit=SystemClock.uptimeMillis();
+        long now=SystemClock.uptimeMillis();
+        if(now-lastCommit>30000)previous="";
+        lastCommit=now;
         if(expectedSelection>=0)expectedSelection+=value.length();
-        if(incognito || !chinese || !suggest)previous="";
+        if(!suggest || !prefs.getBoolean("suggest",true) || !ordinaryText())previous="";
         else{
             String s=previous+value;
             int i=s.length();
-            while(i>0 && s.length()-i<14 && s.charAt(i-1)>=0x3400 && s.charAt(i-1)<=0x9fff)i--;
+            while(i>0 && s.length()-i<IdiomHints.CONTEXT_LIMIT && s.charAt(i-1)>=0x3400 && s.charAt(i-1)<=0x9fff)i--;
             previous=s.substring(i);
         }
         return true;

@@ -34,6 +34,7 @@ with zipfile.ZipFile(build/"base.apk","a") as z:
     for art in ("palace.jpg","mist.jpg"):
         add(z,Path("assets")/art,"assets/"+art,True)
     add(z,Path("data/chat.tsv"),"assets/chat.tsv")
+    add(z,Path("data/idioms.tsv"),"assets/idioms.tsv")
     add(z,Path("data/gap.bin"),"assets/gap.bin",True)
     add(z,Path("data/usage.bin"),"assets/usage.bin",True)
     add(z,Path("data/triples.bin"),"assets/triples.bin",True)

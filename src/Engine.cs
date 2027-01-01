@@ -32,12 +32,21 @@ internal sealed partial class Engine
     internal int Page { get; private set; }
     internal int Highlight { get; private set; }
     internal List<Choice> Choices { get; private set; } = new();
-    private string firstHint = "";
-    internal string Hint { get => Page == 0 ? firstHint : ""; private set => firstHint = value; }
+    private string firstHint = "", idiomHint = "";
+    internal string Hint
+    {
+        get => Page==0 && (Cursor==Raw.Length || firstHint!=idiomHint) ? firstHint : "";
+        private set => firstHint=value;
+    }
     internal string Source { get; private set; } = "";
     internal bool HasMore { get; private set; }
     internal bool Composing => Raw.Length != 0;
-    internal bool CanSuggest => settings.Model && !Private && Context.Length >= 2;
+    private bool CanPredict => settings.Model && !Private && Context.Length>=2;
+    private bool UseIdioms => !Private && settings.Scheme==0 && settings.Completion &&
+                              settings.Sentence && Idioms.Shared.Count!=0;
+    // The TSF client must send reset notifications even for a short local
+    // prefix. Keeping this bit set never authorizes a model request.
+    internal bool CanSuggest => CanPredict || (Context.Length>0 && UseIdioms);
     internal bool Private { get; private set; }
     internal bool Partial { get; private set; }
     internal bool Ascii { get; private set; }
@@ -65,6 +74,7 @@ internal sealed partial class Engine
         _=Collocations.Shared;
         _=Terms.Shared;
         _=ChatPhrases.Shared;
+        _=Idioms.Shared;
         learned=new PersonalWords(personalFile);
         learned.Enable(settings.Learn);
         rime.Use(settings.Schema);
@@ -79,6 +89,7 @@ internal sealed partial class Engine
 
     internal void SetPrivate(bool value)
     {
+        ClearVoice();
         if (value)learned.Enable(false);
         Private = value;
         ClearMemory();
@@ -116,7 +127,7 @@ internal sealed partial class Engine
         otherOrder=null; OriginalOrder=false;
         recall.Clear();
         ClearCorrection();
-        Raw = Preedit = Hint = Source = "";
+        Raw = Preedit = Hint = idiomHint = Source = "";
         Choices = new List<Choice>();
         Page = Cursor = Highlight = syllables = 0;
         HasMore = Partial = isTool = special = false;
@@ -138,7 +149,7 @@ internal sealed partial class Engine
     {
         otherOrder=null; OriginalOrder=false;
         ClearCorrection();
-        Hint = Source = "";
+        Hint = idiomHint = Source = "";
         Page = Highlight = 0;
         Preedit = rime.Preedit();
         if (Preedit.Length == 0) Preedit = Raw;
@@ -149,7 +160,7 @@ internal sealed partial class Engine
         // Leave later native pages for MovePage to fetch on demand.
         bool complete=syllables>=3 && parts.All(s=>(s.Length>=2 || s is "a" or "e" or "o") &&
             "aeiouvngr".Contains(s[s.Length-1]));
-        int limit = CanSuggest || settings.Sentence && complete ? 24 : 8;
+        int limit = CanPredict || settings.Sentence && complete ? 24 : 8;
         bool components = !settings.Double && Raw.StartsWith("u",StringComparison.Ordinal);
         isTool = components || Calculator;
         if (isTool)
@@ -194,7 +205,7 @@ internal sealed partial class Engine
                 }
                 if (Source=="" && settings.Domains && !settings.Double)
                     Source=Terms.Shared.Apply(settings,Raw,parts,Choices);
-                if (Source == "" && settings.ContextRank && CanSuggest)
+                if (Source == "" && settings.ContextRank && CanPredict)
                 {
                     index = prediction?.Winner(Choices, syllables) ?? 0;
                     if (index==0) index = lexicon.Join(Context,Choices,syllables);
@@ -239,9 +250,11 @@ internal sealed partial class Engine
         if(!Private && !Partial && !isTool && Cursor==Raw.Length && settings.Scheme==0 &&
            settings.Completion && settings.Sentence && Source is "" or "整句" or "语境")
         {
-            Hint=ChatPhrases.Shared.Suggest(Raw,parts,Choices);
+            if(UseIdioms)Hint=idiomHint=Idioms.Shared.Suggest(Context,Raw);
+            if(Hint=="")Hint=ChatPhrases.Shared.Suggest(Raw,parts,Choices);
             if(Hint=="" && !complete)Hint=RepairSpelling(parts);
         }
+        if(!Partial && Raw=="oyy" && VoiceReady)Hint=VoiceLabel;
         HasMore = Choices.Count > PageSize;
     }
 
@@ -370,11 +383,11 @@ internal sealed partial class Engine
     // number the user is about to press.
     internal void Apply(Prediction p)
     {
-        if (!CanSuggest || p.Prefix != Context) return;
+        if (!CanPredict || p.Prefix != Context) return;
         prediction = p;
         if (!Composing && settings.Completion && p.Tail.Length > 0 && p.Score(p.Tail) >= .12 &&
             p.Milliseconds < 3500) Hint = p.Tail;
-        else if (Composing && settings.ContextRank && !Partial && Source.Length == 0 && Hint=="")
+        else if (Composing && settings.ContextRank && !Partial && Source.Length == 0 && firstHint=="")
         {
             int index = p.Winner(Choices, syllables);
             if (index > 0) Hint = Choices[index].Text;
@@ -397,7 +410,7 @@ internal sealed partial class Engine
         var options=Choices;
         int length=syllables;
         bool HasOptions() => options.Count(c=>c.Index>=0 && c.Text.Length==length && c.Text.All(Prediction.Han))>=2;
-        if (!(settings.ContextRank && CanSuggest && HasOptions()))
+        if (!(settings.ContextRank && CanPredict && HasOptions()))
         {
             if (!settings.Sentence || syllables<3) return;
             var parts=Preedit.Split(new[] {' ', '\''},StringSplitOptions.RemoveEmptyEntries);
@@ -440,12 +453,13 @@ internal sealed partial class Engine
         if (settings.Model && !Private && (settings.ContextRank || settings.Completion))
         {
             Context = Prediction.Append(prior, value);
-            if (CanSuggest)
+            if (CanPredict)
             {
                 int epoch = version;
                 predictor?.Request(Context, 60, p => { if (epoch == version) Apply(p); });
             }
         }
+        else if(UseIdioms)Context=Idioms.Shared.Retain(prior,value);
         return new Result(true, Display(value));
     }
 
@@ -516,9 +530,35 @@ internal sealed partial class Engine
         position>=EditPickBase ? (StartCorrection(position-EditPickBase) ? Taken : Passed) :
         (position >= 0 && position < PageSize ? Choose(position,deliberate:true) : Passed);
 
+    private const string VoiceLabel="送入语音草稿";
+    private string voiceDraft="";
+    private long voiceUntil;
+    private bool VoiceReady=>!Private && voiceDraft.Length>0 && System.Diagnostics.Stopwatch.GetTimestamp()<voiceUntil;
+    internal bool StageVoice(string text)
+    {
+        if(Private||string.IsNullOrWhiteSpace(text)||text.Length>256||text.IndexOf('\0')>=0)return false;
+        voiceDraft=text;
+        voiceUntil=System.Diagnostics.Stopwatch.GetTimestamp()+System.Diagnostics.Stopwatch.Frequency*120;
+        return true;
+    }
+    internal void ClearVoice(){voiceDraft="";voiceUntil=0;}
+    internal void ExpireVoice()
+    {
+        if(voiceDraft.Length==0||VoiceReady)return;
+        ClearVoice();
+        if(Raw=="oyy" && firstHint==VoiceLabel){DismissHint();Refresh?.Invoke();}
+    }
+
     private Result Tab()
     {
+        if(Raw=="oyy" && Hint==VoiceLabel)
+        {
+            string value=VoiceReady?voiceDraft:"";
+            ClearVoice();Reset();
+            return new Result(true,value);
+        }
         if (Hint.Length == 0) { Reset(); return Passed; }
+        if (Hint==idiomHint)return Finish(Hint);
         if (Composing)
         {
             int idx = Choices.FindIndex(c => c.Text == Hint);

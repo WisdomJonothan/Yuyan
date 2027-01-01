@@ -66,7 +66,7 @@ $env:ANDROID_HOME = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
 .\scripts\build.ps1 -Target Android
 ```
 
-这个流程使用 `javac`、D8、AAPT2、zipalign 和 apksigner，自动执行九键与二十六键解码测试、签名及对齐验证，并列出 APK 权限。调试包在 `artifacts\Yuyan-0.1.11-Android-debug.apk`，调试密钥在 `.cache\debug.p12`。调试密钥仅用于开发。每次运行都会创建独立的临时打包目录并在退出时清理本次目录。构建中断时可以保留之前验证通过的 APK。
+这个流程使用 `javac`、D8、AAPT2、zipalign 和 apksigner，自动执行九键与二十六键解码测试、签名及对齐验证，并列出 APK 权限。调试包在 `artifacts\Yuyan-0.1.12-Android-debug.apk`，调试密钥在 `.cache\debug.p12`。调试密钥仅用于开发。每次运行都会创建独立的临时打包目录并在退出时清理本次目录。构建中断时可以保留之前验证通过的 APK。
 
 ### 界面回归
 
@@ -92,14 +92,14 @@ try {
     $env:YUYAN_STORE_PASS = $null
     $password.Dispose()
 }
-.\scripts\test-android-ui.ps1 -Apk 'artifacts\Yuyan-0.1.11-Android.apk'
+.\scripts\test-android-ui.ps1 -Apk 'artifacts\Yuyan-0.1.12-Android.apk'
 ```
 
 独立脚本 `.\scripts\android.ps1 -Release -SkipData` 使用相同的签名参数，适合复用现有移动词库。调试包和正式包签名不同，不能直接覆盖安装。不同签名、SDK 和词库版本生成的文件校验值可能不同。
 
 ## 发布前核对
 
-Windows、Android 和 iOS 源码包统一使用 0.1.11。Windows 便携包与注册版的进程和设置分开，不含注册所需的组件。独立开发测试包的命令见[试用指南](preview.md)。
+Windows、Android 和 iOS 源码包统一使用 0.1.12。Windows 便携包与注册版的进程和设置分开，不含注册所需的组件。独立开发测试包的命令见[试用指南](preview.md)。
 
 在 Windows 和安卓正式包均已生成后，执行以下命令打包 iOS 源码、验证各端词库和版权声明、核对 Windows 安装程序的嵌入内容，并为四份文件生成完整校验清单和单独的 Windows 校验清单。
 
@@ -135,7 +135,7 @@ python scripts/association.py out/training
 Copy-Item out/training/association.bin data/association.bin -Force
 ```
 
-首先在空目录生成按字数分组的临时文件。随后训练前向 GRU，按轮输出检查点和最后一轮的 sentence.bin。0.1.6 至 0.1.11 发布使用第一轮 epoch-1.bin。最后用同一份字符编号表统计同句内有先后关系、间隔至少一个字的搭配。两轮的字表相同，请勿混用不同字表。CPU 训练可指定 --device cpu，耗时较长。模型训练设置固定随机种子，驱动、硬件和浮点计算顺序仍可能影响权重。发布包校验请以仓库里随版本提供的二进制文件为准。
+首先在空目录生成按字数分组的临时文件。随后训练前向 GRU，按轮输出检查点和最后一轮的 sentence.bin。0.1.6 至 0.1.12 发布使用第一轮 epoch-1.bin。最后用同一份字符编号表统计同句内有先后关系、间隔至少一个字的搭配。两轮的字表相同，请勿混用不同字表。CPU 训练可指定 --device cpu，耗时较长。模型训练设置固定随机种子，驱动、硬件和浮点计算顺序仍可能影响权重。发布包校验请以仓库里随版本提供的二进制文件为准。
 
 Windows 将两份数据嵌入程序。发布前运行 out/Checks.exe --require-model，避免开发构建缺模型时按兼容方式回退。Android 和 iOS 在加载词库时检查资源格式。复测 0.1.7 的提升需要准备 0.1.6 对照版本和 0.1.7 正式包。0.1.8 的速度比较请看[新回放](evaluation-018.md)。
 

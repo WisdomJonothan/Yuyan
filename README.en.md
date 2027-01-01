@@ -2,9 +2,11 @@
 
 An offline Chinese Pinyin input method for Windows and Android, with an iOS keyboard extension available as source.
 
-[Try the keyboard](https://wisdomjonothan.github.io/Yuyan/) · [Download v0.1.11](https://github.com/WisdomJonothan/Yuyan/releases/tag/v0.1.11) · [简体中文](README.md)
+[Try the keyboard](https://wisdomjonothan.github.io/Yuyan/) · [Download v0.1.12](https://github.com/WisdomJonothan/Yuyan/releases/tag/v0.1.12) · [简体中文](README.md)
 
 [![Typing 路上注意安全 with six digits](docs/try.png)](https://wisdomjonothan.github.io/Yuyan/#9-240)
+
+Windows now has an offline Mandarin voice editor. Dictate a name, then describe the character you meant, review the correction and insert the draft once with `oyy` and Tab. [Vosk](https://github.com/alphacep/vosk-api) and NAudio are a separate ~60 MB download. The rule-based editor also supports targeted substitutions, undo and optional local Qwen punctuation. Windows and Android share 1,061 idioms and everyday phrases for context-aware completions.
 
 Type **579927** on the nine-key pad or **lszyaq** on the letter keyboard. Tap the suggestion to enter 路上注意安全 (“Stay safe on the way”). The playground isolates 1,428 chat phrases and the mobile context table. It also builds personal shortcut files locally. TSV exports are plain text.
 
@@ -14,4 +16,4 @@ Type **579927** on the nine-key pad or **lszyaq** on the letter keyboard. Tap th
 
 Mobile ranking uses a local dictionary, sentence scoring and precomputed Qwen3 0.6B associations. Windows can optionally use a local Ollama instance. A late suggestion needs explicit acceptance.
 
-See the [build guide](docs/build.md), [iOS instructions](docs/ios.md), [privacy notes](docs/privacy.md), [benchmark limitations](docs/0.1.11.md) and [source licenses](NOTICE.md). Most documentation is in Chinese. When reporting an issue, please use a fictional example and leave out personal input data.
+See the [build guide](docs/build.md), [iOS instructions](docs/ios.md), [privacy notes](docs/privacy.md), [benchmark limitations](docs/0.1.12.md) and [source licenses](NOTICE.md). Most documentation is in Chinese. When reporting an issue, please use a fictional example and leave out personal input data.

@@ -88,6 +88,21 @@ internal static class Preview
         if(!table.IsDisposed)throw new Exception("private preference view");
         e.SetPrivate(false);opts.Learn=false;e.Reload();
         panel.Hide();
+        using(var voice=new VoiceWindow(e))
+        {
+            voice.StartPosition=FormStartPosition.Manual;
+            voice.Location=new Point(-15000,-15000);
+            voice.ShowInTaskbar=false;voice.Show();
+            voice.Receive("通知小明，明天下午三点开会。",false);
+            voice.Receive("小事黄晓明的小",true);
+            Application.DoEvents();
+            var draft=voice.Controls.OfType<TextBox>().Single(b=>b.AccessibleName=="草稿");
+            if(draft.Text!="通知晓明，明天下午三点开会。")throw new Exception("voice edit preview");
+            Capture(voice,"voice-draft");
+            voice.Controls.OfType<ActionButton>().Single(b=>b.Text=="撤销").PerformClick();
+            if(draft.Text!="通知小明，明天下午三点开会。")throw new Exception("voice undo");
+            voice.Close();
+        }
         using var candidate=new CandidateWindow();
         void Popup(string name)
         {
