@@ -10,14 +10,14 @@ using Timer = System.Windows.Forms.Timer;
 [assembly: AssemblyTitle("语燕拼音")]
 [assembly: AssemblyProduct("Yuyan")]
 [assembly: AssemblyCompany("Yuyan contributors")]
-[assembly: AssemblyVersion("0.1.9.0")]
-[assembly: AssemblyFileVersion("0.1.9.0")]
+[assembly: AssemblyVersion("0.1.10.0")]
+[assembly: AssemblyFileVersion("0.1.10.0")]
 
 namespace Yuyan;
 
 internal static class Program
 {
-    internal const string Version = "0.1.9";
+    internal const string Version = "0.1.10";
 #if YUYAN_PREVIEW
     internal static readonly bool PracticeOnly = true;
 #else
@@ -126,7 +126,7 @@ internal sealed class Host : ApplicationContext
         refine=new InputRefinement(Dispatch,engine.Refine);
         panel=new Dashboard(settings,engine,predictor);
         _=panel.Handle;
-        popup=new Presenter(panel);
+        popup=new Presenter(panel,settings);
         WarmInput(engine,settings);
         tray=MakeTray();
         panel.ExitRequested+=ConfirmExit;

@@ -111,16 +111,27 @@ internal sealed class ChatPhrases
         }
         int n=head.Length;
         if(!SentenceRecall.Matches(parts,0,head.Substring(0,n-1)))return "";
-        if(SentenceRecall.Matches(parts[n-1],head[n-1]))
+        bool complete=SentenceRecall.Matches(parts[n-1],head[n-1]);
+        if(complete)
         {
             if(n<=4 && Lexicon.Instance.Known(head))return "";
-            char next=Collocations.Shared.Ending(head[n-2],head[n-1]);
-            if(next!=0 && next!=head[n-1] && !Visible(head+next))return head+next;
-            return "";
         }
-        char last=SentenceRecall.Ending(parts[n-1],head[n-3],head[n-2]);
-        if(last==0)return "";
-        string tail=head.Substring(0,n-1)+last;
-        return Visible(tail) ? "" : tail;
+        else
+        {
+            char last=SentenceRecall.Ending(parts[n-1],head[n-3],head[n-2]);
+            if(last!=0)
+            {
+                string tail=head.Substring(0,n-1)+last;
+                if(!Visible(tail))return tail;
+            }
+            // Rime may already have the right word from its initial.
+            // Continue it early only if every typed syllable still agrees,
+            // including the unfinished last one. Tab remains optional.
+            if(!SentenceRecall.Begins(parts[n-1],head[n-1]))return "";
+        }
+        char next=Collocations.Shared.Ending(head[n-2],head[n-1],early:!complete);
+        if(next==0 || next==head[n-1])return "";
+        string extended=head+next;
+        return Visible(extended) ? "" : extended;
     }
 }

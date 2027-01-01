@@ -27,6 +27,9 @@ internal sealed class CandidateWindow : Form
     private int fontSize;
     private readonly PopupEntrance entrance;
     private int headerTop;
+    private Rectangle layoutArea;
+    private readonly Bitmap scratch=new Bitmap(1,1);
+    private readonly Graphics metrics;
     private int D(int n) => (int)Math.Round(n * scale);
     private int Step => (fontSize-16)/3;
     private int Prefix => D(19+Step*2);
@@ -42,13 +45,18 @@ internal sealed class CandidateWindow : Form
         TopMost = true; DoubleBuffered = true;
         AccessibleName = "语燕候选";
         Cursor = Cursors.Hand;
+        // Fonts are sized in physical pixels. Reuse a private memory DC
+        // instead of acquiring the window's graphics on every keystroke.
+        metrics=Graphics.FromImage(scratch);
         entrance = new PopupEntrance(this);
     }
 
     protected override bool ShowWithoutActivation => true;
     protected override CreateParams CreateParams
     {
-        get { var cp = base.CreateParams; cp.ExStyle |= 0x08000080; cp.ClassStyle |= 0x20000; return cp; }
+        // CS_DROPSHADOW creates a separate window which has to be shown,
+        // moved and hidden in lockstep with this one. Keep the drawn border.
+        get { var cp = base.CreateParams; cp.ExStyle |= 0x08000080; return cp; }
     }
     protected override void WndProc(ref Message m)
     {
@@ -66,24 +74,34 @@ internal sealed class CandidateWindow : Form
         titleFont = Style.Font((13+Step) * scale);
         smallFont = new Font("Segoe UI", (11.5f+Step*.75f) * scale, GraphicsUnit.Pixel);
     }
+    // Render once into a throwaway bitmap on the presentation thread. No
+    // window is shown, and only fonts and text-free artwork are reused.
+    internal void Warm(Frame sample)
+    {
+        if(Visible || options!=null)return;
+        var work=Screen.PrimaryScreen?.WorkingArea ?? Rectangle.Empty;
+        if(work.Width<320 || work.Height<240)return;
+        ApplyLayout(sample,work,ScreenScale(work.Location),0);
+        using var buffer=new Bitmap(Width,Height);
+        DrawToBitmap(buffer,ClientRectangle);
+        // Initialize the transparency style off screen. Present checks the
+        // current accessibility settings again and starts the actual fade.
+        entrance.Prepare();
+    }
+
     internal void Present(Frame frame)
     {
         var caret=frame.Caret;
         if (!frame.Composing && frame.Hint == "" && frame.Toast.Length == 0) { Hide(); return; }
         var work=Screen.FromPoint(caret.Location).WorkingArea;
         var dpi=ScreenScale(caret.Location);
+        if(Visible && dpi==scale && work==layoutArea && frame.SameDisplay(options) &&
+           palette==Palette.Resolve(frame.Skin) && (!palette.Painting || source==PalaceArtwork.Get(palette.Lakeside)))
+            return;
         bool continuing=Visible && options!=null && frame.Composing && options.Composing &&
             frame.Skin==options.Skin && options.Vertical==frame.Vertical && scale==dpi &&
             frame.FontSize==options.FontSize && frame.Caret==options.Caret;
-        var bounds=LayoutPopup(frame,work,dpi,continuing ? Width : 0);
-        bool changed = Size!=bounds.Size || Region==null;
-        if(Bounds!=bounds) Bounds = bounds;
-        if (changed)
-        {
-            using var path = Style.Round(new Rectangle(Point.Empty,bounds.Size),D(9));
-            var old = Region; Region = new Region(path); old?.Dispose();
-        }
-        BackColor = palette.Surface;
+        ApplyLayout(frame,work,dpi,continuing ? Width : 0);
         if (!Visible)
         {
             entrance.Prepare();
@@ -91,6 +109,21 @@ internal sealed class CandidateWindow : Form
             entrance.Start();
         }
         Invalidate();
+    }
+
+    private void ApplyLayout(Frame frame,Rectangle work,float dpi,int previousWidth)
+    {
+        bool scaleChanged=scale!=dpi;
+        var bounds=LayoutPopup(frame,work,dpi,previousWidth);
+        layoutArea=work;
+        bool changed=scaleChanged || Size!=bounds.Size || Region==null;
+        if(Bounds!=bounds)Bounds=bounds;
+        if(changed)
+        {
+            using var path=Style.Round(new Rectangle(Point.Empty,bounds.Size),D(9));
+            var old=Region;Region=new Region(path);old?.Dispose();
+        }
+        BackColor=palette.Surface;
     }
 
     protected override void OnVisibleChanged(EventArgs e)
@@ -107,7 +140,6 @@ internal sealed class CandidateWindow : Form
         SetupFonts(dpi);
         // The .NET Framework overload without a device context adds side
         // bearings even with NoPadding, unlike the actual DrawText call.
-        using var metrics=CreateGraphics();
         int Measure(string s, Font font) => TextRenderer.MeasureText(metrics,s,font,Size.Empty,
             TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width;
         cells.Clear(); over=-99; active=frame.Highlight;
@@ -143,7 +175,8 @@ internal sealed class CandidateWindow : Form
                 x+=width+gap;
             }
             int room=available-controls-tagWidth-D(29);
-            if (Measure(title,titleFont)>room && room>D(60))
+            int titleWidth=Measure(title,titleFont);
+            if (titleWidth>room && room>D(60))
             {
                 // Keep the editing position visible on narrow screens.
                 int cursor=title.IndexOf('│');
@@ -156,9 +189,10 @@ internal sealed class CandidateWindow : Form
                     else end--;
                 }
                 title=(start>0 ? "…" : "")+title.Substring(start,end-start)+(end<title.Length ? "…" : "");
+                titleWidth=Measure(title,titleFont);
             }
-            w=Math.Max(w,Measure(title,titleFont)+controls+tagWidth+D(29));
-            if (frame.Syllables!=null && title==frame.Title && Measure(title,titleFont)<=room)
+            w=Math.Max(w,titleWidth+controls+tagWidth+D(29));
+            if (frame.Syllables!=null && title==frame.Title && titleWidth<=room)
             {
                 int x0=D(10),offset=0;
                 foreach (string part in frame.Syllables)
@@ -187,7 +221,7 @@ internal sealed class CandidateWindow : Form
             {
                 // Draw only in measured whitespace. No extra rows, smaller
                 // click targets or hidden text, even with a long preedit.
-                int leftEdge=Measure(title,titleFont)+D(22);
+                int leftEdge=titleWidth+D(22);
                 int space=Math.Min(w,available)-leftEdge-controls-tagWidth-D(13);
                 int band=Math.Min(D(145),space);
                 if (band>=D(57))
@@ -444,6 +478,7 @@ internal sealed class CandidateWindow : Form
         if (disposing)
         {
             entrance?.Dispose();
+            metrics?.Dispose();scratch.Dispose();
             textFont?.Dispose(); titleFont?.Dispose(); smallFont?.Dispose();
             ornament?.Dispose(); wallpaper?.Dispose();
         }

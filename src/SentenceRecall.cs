@@ -79,6 +79,9 @@ internal sealed class SentenceRecall
     internal static int Branch(int node,char c)=>c>='a' && c<='z' ? spellings[node][c-'a'] : 0;
     internal static bool Terminal(int node)=>spellings[node][26]!=0;
 
+    internal static bool Begins(string prefix,char c)=>
+        prefixes.TryGetValue(prefix,out var letters) && letters.Contains(c);
+
     internal static char Ending(string unit,char a,char b)=>
         prefixes.TryGetValue(unit,out var letters) ? Collocations.Shared.Ending(a,b,letters.Contains) : '\0';
 
@@ -133,8 +136,9 @@ internal sealed class SentenceRecall
     {
         string head=result[0].Text;
         if(scorer==null || head.Length<4)return;
-        int best=0,alternate=0;
-        double improvement=3,reserve=2.25,baseline=double.NaN,prior=double.NaN,related=0;
+        int best=0,alternate=0,consensus=0;
+        double required=4.5;
+        double improvement=3,reserve=2.25,baseline=double.NaN,related=double.NaN;
         for(int i=1;i<Math.Min(Engine.PageSize,result.Count);i++)
         {
             var item=result[i];
@@ -159,31 +163,37 @@ internal sealed class SentenceRecall
             // Avoid destroying an established word. A one-character
             // change can also turn a name into a more frequent homophone.
             bool weaker=before>10000 && after*4.0<before;
-            if(weaker && (first!=last || after*16.0<=before))continue;
-            if(first==last && (before>0 && after==0 || before>50000 && after>2.0*before))continue;
-            if(double.IsNaN(prior))
-            {
-                prior=language.Score(head);
-                related=SentenceModel.Shared.Association(head);
-            }
-            double gain=language.Score(text)-prior;
+            bool keepPair=weaker && (first!=last || after*16.0<=before) ||
+                first==last && (before>0 && after==0 || before>50000 && after>2.0*before);
+            double gain=language.Score(text,first,last+2)-language.Score(head,first,last+2);
+            if(double.IsNaN(related))related=SentenceModel.Shared.Association(head);
             double context=SentenceModel.Shared.Association(text)-related;
             double support=gain+.6*context;
             bool strong=!weaker && support>=2.5;
             // An extra chance for a spelling supported by both models.
             // Changing two characters or breaking a frequent pair needs
             // positive local evidence even when the sentence score is high.
-            if(!strong && (support<1 || gain<0 || (first!=last || weaker) && gain<1.5))continue;
-            if(before>10000 && after>5.0*before && gain<3)continue;
+            bool eligible=!keepPair && (strong || support>=1 && gain>=0 && (first==last && !weaker || gain>=1.5))
+                && !(before>10000 && after>5.0*before && gain<3);
+            // A frequent pair can straddle two words, e.g. 信贷 in
+            // 把信带过来. Reconsider it only with independent evidence
+            // from the surrounding words, local transitions and the GRU.
+            bool agreement=gain>=.25 && context>0 && support>=2 && (!weaker || context>=2);
+            if(!eligible && !agreement)continue;
             if(double.IsNaN(baseline))baseline=scorer.Score(head);
             double delta=scorer.Score(text)-baseline;
-            if(delta<.75)continue;
+            if(agreement && delta>=.5)
+            {
+                double combined=support+.7*delta-.2*(i-1);
+                if(combined>required){required=combined;consensus=i;}
+            }
+            if(!eligible || delta<.75)continue;
             double score=.35*(delta+gain)+.6*context-.1*Math.Max(0,i-1);
             if(strong && delta>=1 && score>improvement){ improvement=score;best=i; }
             if(score>reserve && gain>=0 && (first==last || gain>=1.5 && (before==0 || after>0)))
             {reserve=score;alternate=i;}
         }
-        if(best==0)best=alternate;
+        if(best==0)best=alternate!=0 ? alternate : consensus;
         if(best==0)return;
         var promoted=result[best];
         result.RemoveAt(best);

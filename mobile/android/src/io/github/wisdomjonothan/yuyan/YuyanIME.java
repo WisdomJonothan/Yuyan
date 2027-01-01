@@ -576,7 +576,12 @@ public class YuyanIME extends InputMethodService {
         // Reserve space for the raw spelling, correction and cancel buttons.
         int available=dp(width-99-Math.max(80,Math.min(155,28+code.length()*9)));
         int version=stripVersion;
-        for(String phrase:chat.suggest(code,first)){
+        List<String> offers=chat.suggest(code,first,model);
+        // The raw spelling remains scrollable. Give a long completion enough
+        // space to be checked without hiding correction or cancel.
+        if(code.length()>=10 && offers.size()==1)available=dp(width-99-80);
+        if(strip.getWidth()>0)available=Math.min(available,strip.getWidth()-dp(99+80));
+        for(String phrase:offers){
             TextView hint=button("续 "+phrase,14,ink,mint,()->{
                 if(version!=stripVersion || !active || secret || incognito || code.isEmpty()
                         || prefs.getBoolean("private",false) || !prefs.getBoolean("chatHints",true)
@@ -584,6 +589,10 @@ public class YuyanIME extends InputMethodService {
                 clearRepairs();consumePrefix(code.length());drawStrip();
             });
             int space=(int)Math.ceil(hint.getPaint().measureText(hint.getText().toString()))+dp(16);
+            if(space>available && offers.size()==1 && phrase.length()>7){
+                hint.setTextSize(12);
+                space=(int)Math.ceil(hint.getPaint().measureText(hint.getText().toString()))+dp(16);
+            }
             if(space>available)break;
             available-=space;
             hint.setContentDescription("补全为 "+phrase);

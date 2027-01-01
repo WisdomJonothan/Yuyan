@@ -1178,7 +1178,14 @@ typedef NS_ENUM(NSInteger, YYPage) { YYType, YYNumber, YYSymbol, YYEmoji, YYSett
 }
 - (void)renderOptions {
     ++_chatVersion;
-    _shortcuts=_chat.matches(_draft,[self canSuggestChat],_choices.empty()?yuyan::View{}:yuyan::View(_choices.front().text));
+    _shortcuts=_chat.matches(_draft,[self canSuggestChat],_choices.empty()?yuyan::View{}:yuyan::View(_choices.front().text),_decoder.get());
+    // Leave the spelling, clear and revision controls reachable. Offer a
+    // continuation only when the complete text can be checked at a glance.
+    if(_shortcuts.size()==1 && _draft.code.size()>=7){
+        NSString *title=[@"续 " stringByAppendingString:stringOf(_shortcuts.front())];
+        CGFloat width=[title sizeWithAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:14]}].width;
+        if(ceil(width)+20>self.view.bounds.size.width-195)_shortcuts.clear();
+    }
     [self renderPreedit];
     if([self paged]){[self pageControls];return;}
     UIStackView *line=[self scrollRow:39];

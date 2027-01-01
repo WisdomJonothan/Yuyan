@@ -66,6 +66,17 @@ internal sealed class Frame
         Title="ni hao"; Tag=Toast=""; Hint=hint; Caret=caret;
         Items=sample;
     }
+
+    // TSF can report the same caret again after a key. Compare the complete
+    // snapshot, since even unchanged text may now point at different actions.
+    internal bool SameDisplay(Frame other) =>
+        other!=null && Caret==other.Caret && Vertical==other.Vertical && Composing==other.Composing &&
+        HasMore==other.HasMore && MaySuggest==other.MaySuggest && FontSize==other.FontSize &&
+        Highlight==other.Highlight && Page==other.Page && Skin==other.Skin && Title==other.Title &&
+        Tag==other.Tag && Hint==other.Hint && Toast==other.Toast && OrderHint==other.OrderHint &&
+        CompareWith==other.CompareWith && Items.SequenceEqual(other.Items) &&
+        (Syllables==other.Syllables || (Syllables!=null && other.Syllables!=null &&
+            Syllables.SequenceEqual(other.Syllables)));
 }
 
 // DWM resize, font fallback, and painting may take a display frame or
@@ -83,13 +94,23 @@ internal sealed class Presenter : IDisposable
     internal event Action<int> Chosen;
     internal bool Visible { get { lock(gate)return latest!=null; } }
 
-    internal Presenter(Control owner)
+    internal Presenter(Control owner,Options settings=null)
     {
         this.owner=owner;
         thread=new Thread(Run) { IsBackground=true, Name="Yuyan candidates" };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start(); ready.Wait();
         if(startup!=null) throw new InvalidOperationException("无法创建候选窗口", startup);
+        if(settings!=null)
+        {
+            // Snapshot appearance here. Never pass mutable settings to the
+            // renderer or make the keyboard thread wait for image decoding.
+            var sample=new Frame(settings,new[]{"你好","拟好","你","呢","尼"});
+            window.BeginInvoke((Action)(()=>{
+                lock(gate) { if(closed || queued || latest!=null)return; }
+                window.Warm(sample);
+            }));
+        }
     }
     private void Run()
     {

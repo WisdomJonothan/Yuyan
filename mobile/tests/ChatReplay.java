@@ -27,7 +27,15 @@ public class ChatReplay extends DailyReplay {
             }else continue;
             picks++;done=true;break;
         }
-        if(!done)done=finish(goal);
+        if(!done){
+            try {done=finish(goal);}
+            catch(AssertionError failure){
+                // Long items can remain clipped after all scroll gestures.
+                // Count this as an attempted, unfinished task, never a tap.
+                if(!String.valueOf(failure.getMessage()).startsWith("not fully readable "))throw failure;
+                route="clipped";
+            }
+        }
         assertEquals(goal,done?goal:"",ime.output.toString());
         if(done)assertNull("residual composition "+goal,desc(keyboard,"展开候选"));
         assertEquals("untracked scroll",0,reveal);
@@ -37,11 +45,18 @@ public class ChatReplay extends DailyReplay {
             keys+open+edits+picks,changes,scrolls);
     }
     @Override @Test public void replay()throws Exception{
-        List<String> tasks=Files.readAllLines(Paths.get("tests/chat-017.tsv"));
-        assertEquals(36,tasks.size());
+        String file=System.getenv("YUYAN_CHAT_TASKS");
+        List<String> tasks=Files.readAllLines(Paths.get(file==null?"tests/chat-017.tsv":file));
+        if(file==null)assertEquals(36,tasks.size());
+        else assertFalse("empty test file",tasks.isEmpty());
         for(boolean layout:new boolean[]{false,true}){
             nine=layout;restart();
-            for(String task:tasks)chat(task.split("\t"));
+            for(String task:tasks){
+                String[] fields=task.split("\t");
+                assertEquals(2,fields.length);
+                assertTrue(fields[0].matches("[a-z]{1,48}"));
+                chat(fields);
+            }
         }
     }
 }

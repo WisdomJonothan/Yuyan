@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$Qa,
-    [string]$Apk="artifacts\Yuyan-0.1.9-Android-debug.apk",
+    [string]$Apk="artifacts\Yuyan-0.1.10-Android-debug.apk",
     [switch]$Replay,
     [switch]$Daily,
     [switch]$Personal,
@@ -24,6 +24,8 @@ if($Legacy){
 $ErrorActionPreference="Stop"
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try{
+    # Render tests save screenshots here even when the APK is external.
+    New-Item -ItemType Directory -Path "artifacts" -Force | Out-Null
     if(!$Qa){$Qa="$PWD\.cache\mobile-qa"}
     $java=Join-Path $env:JAVA_HOME "bin\java.exe"
     $javac=Join-Path $env:JAVA_HOME "bin\javac.exe"

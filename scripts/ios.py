@@ -10,8 +10,8 @@ from xml.etree import ElementTree
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 ROOT=Path(__file__).resolve().parents[1]
-VERSION="0.1.9"
-BUILD=8
+VERSION="0.1.10"
+BUILD=9
 IOS=ROOT/"mobile/ios"
 RES=IOS/"Resources"
 ASSETS={

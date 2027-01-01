@@ -211,6 +211,30 @@ public final class KeyboardUiTest {
             ime.output.setLength(0);
         }
     }
+    @Test public void unfinishedFinalSyllableIsTapOnly()throws Exception{
+        String keys="wanshangyiqichif",text="晚上一起吃饭",label="续 "+text;
+        for(boolean nine:new boolean[]{false,true}){
+            input(InputType.TYPE_CLASS_TEXT);
+            if(nine){press("九键");digits(Decoder.digits(keys));}
+            else spell(keys);
+            TextView offer=find(keyboard,label);assertNotNull(offer);
+            assertEquals("补全为 "+text,offer.getContentDescription());
+            keyboard.measure(View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY),
+                             View.MeasureSpec.makeMeasureSpec(1920,View.MeasureSpec.AT_MOST));
+            keyboard.layout(0,0,1080,keyboard.getMeasuredHeight());
+            assertEquals(0,offer.getLayout().getEllipsisCount(0));
+            assertTrue(offer.getWidth()>=offer.getPaint().measureText(label));
+            assertEquals("",ime.output.toString());
+            press(label);assertEquals(text,ime.output.toString());
+            assertEquals("",field("code").get(ime));
+            offer.performClick();assertEquals(text,ime.output.toString());
+            ime.output.setLength(0);
+        }
+        ime.getSharedPreferences("settings",Context.MODE_PRIVATE).edit().putBoolean("private",true).commit();
+        input(InputType.TYPE_CLASS_TEXT);digits(Decoder.digits(keys));
+        assertNull(find(keyboard,label));
+        ime.getSharedPreferences("settings",Context.MODE_PRIVATE).edit().putBoolean("private",false).commit();
+    }
     @Test public void chatKeepsSpaceAndRespectsPrivacy()throws Exception{
         String label="续 路上注意安全";
         spell("lszyaq");

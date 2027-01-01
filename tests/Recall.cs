@@ -26,8 +26,11 @@ internal static class Recall
         int count=Select(engine,index);
         return engine.Handle(Keys.D1+index%Engine.PageSize).Text==goal ? count : Miss;
     }
-    internal static int Local(Engine engine,string head,string goal,bool multi)
+    internal static int Local(Engine engine,string head,string goal,bool multi)=>
+        Local(engine,head,goal,multi,out _);
+    internal static int Local(Engine engine,string head,string goal,bool multi,out int changes)
     {
+        changes=0;
         if(head==null || head.Length!=goal.Length || head==goal)return Miss;
         int steps=0;
         for(int round=0;round<(multi ? 2 : 1);round++)
@@ -56,6 +59,7 @@ internal static class Recall
             if(rank<0 || rank>=25)return Miss;
             steps+=Select(engine,rank)+1;
             if(engine.Handle(Keys.D1+rank%Engine.PageSize).Text!="")return Miss;
+            changes++;
             head=engine.Choices[0].Text;
             if(head==goal)return engine.Handle(Keys.Space).Text==goal ? steps+1 : Miss;
         }

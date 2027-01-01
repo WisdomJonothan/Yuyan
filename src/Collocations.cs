@@ -50,11 +50,15 @@ internal sealed class Collocations
         return score;
     }
 
-    internal double Score(string text)
+    // A local replacement can only affect up to the second character
+    // beyond its right edge. Unchanged transitions cancel in a score gap.
+    internal double Score(string text,int first=0,int last=int.MaxValue)
     {
         double score=0;
-        char a='\0', b=(char)1;
-        for(int i=0;i<=text.Length;i++)
+        char a=first==0 ? '\0' : first==1 ? (char)1 : text[first-2];
+        char b=first==0 ? (char)1 : text[first-1];
+        int end=Math.Min(last,text.Length);
+        for(int i=first;i<=end;i++)
         {
             char c=i==text.Length ? (char)2 : text[i];
             score+=Step(a,b,c);
@@ -66,7 +70,7 @@ internal sealed class Collocations
     // Search the existing sorted table for the most likely next character
     // after a pair. Estimate P(c|ab) from P(c|b) and the stored triple lift.
     // End-of-utterance evidence favours complete responses over fragments.
-    internal char Ending(char a,char b,Func<char,bool> allowed=null)
+    internal char Ending(char a,char b,Func<char,bool> allowed=null,bool early=false)
     {
         uint prefix=(uint)b<<16;
         int lo=BitConverter.ToInt32(triples,8+4*a), stop=BitConverter.ToInt32(triples,12+4*a);
@@ -77,7 +81,9 @@ internal sealed class Collocations
             if(BitConverter.ToUInt32(triples,Start+5*mid)<prefix)lo=mid+1;
             else hi=mid;
         }
-        int best=allowed==null ? -108 : -196;
+        // Extending a still-partial word requires stronger evidence
+        // than continuing a word the user has already spelled out.
+        int best=early ? -84 : allowed==null ? -108 : -196;
         char result='\0';
         for(int i=lo;i<Math.Min(stop,lo+256);i++)
         {

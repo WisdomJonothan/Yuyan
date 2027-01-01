@@ -724,6 +724,18 @@ int main(int argc,char **argv) {
     catch(const std::runtime_error &){invalid=true;}
     check(invalid,"reject a table of the wrong kind");
     checkChat(load(dir+"chat.tsv"));checkTerms(d,load(dir+"terms.tsv"));checkLearning();checkRevisions(d);
+    Chat chat;chat.load(load(dir+"chat.tsv"));
+    for(bool nine:{false,true}){
+        Text py="wanshangyiqichif";
+        Composition draft;
+        for(char c:nine?Decoder::digits(py):py)draft.insert(c);
+        auto first=d.lookup(draft.code).front().text;
+        check(chat.matches(draft,true,first,&d)==std::vector<Text>{"晚上一起吃饭"},"unfinished final syllable");
+        check(chat.matches(draft,false,first,&d).empty(),"no sentence shortcut in private mode");
+        check(d.lookup(draft.code).front().text==first,"chat leaves first choice alone");
+        d.clearPath();
+        check(chat.matches(draft,true,first,&d).empty(),"discard stale sentence prefix");
+    }
     checkSentencePages();checkLocalSuggestions(d);checkEmbeddedWords();checkLinkedEdits(d);
     check(d.lookup("nihao").at(0).text=="你好","full");
     check(d.lexical("nihao",d.lookup("nihao").front()) && !d.lexical("nihao",{"语燕","ni'hao",5}),

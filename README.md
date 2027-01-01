@@ -6,18 +6,24 @@
 
 离线拼音输入法，支持 Windows、安卓九键和 26 键，提供 iPhone 键盘扩展源码。
 
-[下载 0.1.9](https://github.com/WisdomJonothan/Yuyan/releases/tag/v0.1.9) · [上手指南](docs/quickstart.md) · [本版实测](docs/evaluation-019.md) · [隐私](docs/privacy.md) · [构建](docs/build.md)
+[下载 0.1.10](https://github.com/WisdomJonothan/Yuyan/releases/tag/v0.1.10) · [上手指南](docs/quickstart.md) · [本版实测](docs/evaluation-020.md) · [隐私](docs/privacy.md) · [构建](docs/build.md)
 
 </div>
 
-## 0.1.9 · 候选字更稳，丹阙更明亮
+## 0.1.10 · 少重画，少按几次键
+
+Windows 候选窗会跳过重复的显示请求。两轮独立桌面测试中，同样内容连续送达 20 次，重绘次数均从 20 降到 0。真正改变文字时每次都会更新。离线整句选词也会复查跨词边界，比如「我把票放在你桌上了」中的「票放」。
+
+安卓九键和 26 键可以根据末尾音节提前补全聊天句子。80 条模拟聊天任务与 0.1.9 对照，26 键完成 80 条，九键完成 79 条，共同完成的任务分别少点 21 次和 15 次。[逐项结果与复测方法](docs/evaluation-020.md)
+
+### 丹阙与烟汀
 
 | 丹阙 · 九键 | 烟汀 · 26 键 |
 | --- | --- |
 | ![浅金与朱红山水](docs/palace-nine.png) | ![雾中墨松、湖面与船灯](docs/mist-letters.png) |
 | ![丹阙候选窗](docs/candidate-palace.png) | ![烟汀候选窗](docs/candidate-mist.png) |
 
-Windows 候选窗首次出现时短暂淡入，继续打字直接换字。靠近屏幕底部时，补全提示往上展开。固定光标下让提示显隐 40 次，首选点击位置上下跳动从 40 次降到 0 次。另一次长短候选交替，窗口改变宽度从 40 次降到 1 次。[离屏测试方法与限制](docs/evaluation-019.md)
+从 0.1.9 起，Windows 候选窗首次出现时短暂淡入，继续打字直接换字。靠近屏幕底部时，补全提示往上展开。固定光标下让提示显隐 40 次，首选点击位置上下跳动从 40 次降到 0 次。另一次长短候选交替，窗口改变宽度从 40 次降到 1 次。[离屏测试方法与限制](docs/evaluation-019.md)
 
 丹阙提亮了水墨和暖红按键，保留浅金首选。电脑可继续使用个人底图，手机九键和全键采用相同配色。
 
@@ -51,7 +57,7 @@ Windows 全拼输入 `xie`，看到「谢谢你」可按 Tab。相邻字母顺�
 - 安卓九键点「纠音」，26 键点「改字」。同一个字反复错，点「同改」。其他位置还要改，点「再改」。iPhone 源码提供「联改」。
 - 科技、办公、工程三个可开关的词库共 664 项。打开科技后，输入 `sdxx` 或九键 `7399` 选「深度学习」。
 
-[学习与词库](docs/screen5.png) · [改两处](docs/multiple.png) · [选中姓名](docs/remember-range.png) · [试打步骤](docs/preview.md) · [版本说明](docs/0.1.9.md)
+[学习与词库](docs/screen5.png) · [改两处](docs/multiple.png) · [选中姓名](docs/remember-range.png) · [试打步骤](docs/preview.md) · [版本说明](docs/0.1.10.md)
 
 | 安卓九键 · 星湾 | 安卓 26 键 · 云岫 |
 | --- | --- |
@@ -94,16 +100,16 @@ Windows 全拼输入 `xie`，看到「谢谢你」可按 Tab。相邻字母顺�
   <img src="docs/candidate-dark.png" alt="深色候选窗，语境选词将恢复排在首位" width="400">
 </p>
 
-## 下载 0.1.9
+## 下载 0.1.10
 
 | 平台 | 下载 | 开始使用 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [安装程序](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.9/Yuyan-0.1.9-Windows-x64-Setup.exe) | 需要简体中文语言和管理员授权。安装后按 Win + 空格选择语燕 |
-| Windows 免注册试打 | [便携包](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.9/Yuyan-0.1.9-Windows-x64-Portable.zip) | 解压运行 Yuyan.exe。仅在试打页输入，不注册系统输入法 |
-| Android 8.0+ | [签名 APK](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.9/Yuyan-0.1.9-Android.apk) | 打开引导页，在系统设置启用后选为键盘。[安卓说明](docs/android.md) |
-| iOS 15+ 开发版 | [Xcode 源码与词库](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.9/Yuyan-0.1.9-iOS-Source.zip) | 需在 Mac 上用 Xcode 构建、签名。尚无可直接安装的 IPA。[iPhone 说明](docs/ios.md) |
+| Windows 10 / 11 x64 | [安装程序](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.10/Yuyan-0.1.10-Windows-x64-Setup.exe) | 需要简体中文语言和管理员授权。安装后按 Win + 空格选择语燕 |
+| Windows 免注册试打 | [便携包](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.10/Yuyan-0.1.10-Windows-x64-Portable.zip) | 解压运行 Yuyan.exe。仅在试打页输入，不注册系统输入法 |
+| Android 8.0+ | [签名 APK](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.10/Yuyan-0.1.10-Android.apk) | 打开引导页，在系统设置启用后选为键盘。[安卓说明](docs/android.md) |
+| iOS 15+ 开发版 | [Xcode 源码与词库](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.10/Yuyan-0.1.10-iOS-Source.zip) | 需在 Mac 上用 Xcode 构建、签名。尚无可直接安装的 IPA。[iPhone 说明](docs/ios.md) |
 
-请核对 [0.1.9 校验清单](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.9/SHA256SUMS.txt)。Windows 安装程序没有 Authenticode 签名，系统可能提示未知发布者。安卓沿用 0.1.0 的包名和签名。首次试用建议保留原输入法。Windows 便携包单独保存设置，可与系统版同时运行。
+请核对 [0.1.10 校验清单](https://github.com/WisdomJonothan/Yuyan/releases/download/v0.1.10/SHA256SUMS.txt)。Windows 安装程序没有 Authenticode 签名，系统可能提示未知发布者。安卓沿用 0.1.0 的包名和签名。首次试用建议保留原输入法。Windows 便携包单独保存设置，可与系统版同时运行。
 
 升级 Windows 版后，若之前打开的应用无法输入，先保存内容，再完全退出并重新打开应用。[升级说明](docs/0.1.2.md)
 
@@ -137,6 +143,6 @@ Windows 全拼输入 `xie`，看到「谢谢你」可按 Tab。相邻字母顺�
 
 ## 参与开发
 
-- [技术取舍与相关研究](docs/design.md) · [Windows / Android 构建](docs/build.md) · [iOS 构建](docs/ios.md)
+- [开发交接](docs/handoff.md) · [技术取舍与相关研究](docs/design.md) · [Windows / Android 构建](docs/build.md) · [iOS 构建](docs/ios.md)
 - [反馈问题](https://github.com/WisdomJonothan/Yuyan/issues) 时请附系统版本、键盘布局、可公开的复现拼音、预期候选和实际候选。可以用虚构文字复现。
 - 代码按 [GPL-3.0](LICENSE) 开源。感谢 [librime](https://github.com/rime/librime)、[雾凇拼音](https://github.com/iDvel/rime-ice)、[万象拼音数据](https://github.com/amzxyz/rime-wanxiang-data)、[rime-stroke](https://github.com/rime/rime-stroke) 和 Qwen。第三方数据保留各自许可，见 [NOTICE](NOTICE.md)。

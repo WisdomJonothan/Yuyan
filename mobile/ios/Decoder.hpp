@@ -588,6 +588,35 @@ public:
         cache.clear();predictionCache.clear();pairScores.clear();tripleScores.clear();joinCounts.clear();
         sentenceModel.forget();clearPath();
     }
+    // A tap-only completion must not advance or reorder the active chart.
+    Text finishChat(View code,View first,const std::unordered_map<Text,Text> &endings) const {
+        if(code.size()<7 || pathCode!=code || !pathFilter.empty() ||
+           chart.size()!=code.size()+1 || triples.empty())return {};
+        double best=4.35;
+        View head,last;
+        for(size_t rest=1;rest<=4;++rest){
+            size_t at=code.size()-rest;
+            if(chart[at].empty())continue;
+            const auto &left=chart[at].front();
+            auto n=left.text.size();
+            if(left.shortCode || n<9 || n>39 || !prefix(left.text,first.substr(0,6)))continue;
+            auto hit=endings.find(Text(code.substr(at)));
+            if(hit==endings.end())continue;
+            View tails=hit->second;
+            auto a=hanAt(left.text,n-6),b=hanAt(left.text,n-3);
+            for(size_t i=0;i<tails.size();i+=3){
+                auto c=hanAt(tails,i);
+                double fit=evidence(a,b,c);
+                if(fit<1.55)continue;
+                double score=fit+.7*pair(c,2)+triple(b,c,2)+.35*(rest-1)-.15*std::log1p(i/3);
+                if(score>best && (rest>1 || score>5.4)){best=score;head=left.text;last=tails.substr(i,3);}
+            }
+        }
+        if(last.empty())return {};
+        Text text=Text(head)+Text(last);
+        return text==first ? Text{} : text;
+    }
+
     std::vector<Text> tones(View code) {
         std::vector<std::pair<double,Text>> ranked;
         if(code.empty())return {};

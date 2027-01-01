@@ -65,16 +65,29 @@ internal static class Motion
         var a=new Frame(o,new[]{"你","呢","拟","泥","尼"});
         var b=new Frame(o,new[]{"你到家了吗","你到家了","你到家","你到","你"});
         var c=new Frame(o,new[]{"你","呢","拟","泥","尼"});
+        var d=new Frame(o,new[]{"她","他","它","塔","踏"});
+        var duplicate=new Frame(o,new[]{"你","呢","拟","泥","尼"});
         Set(c,"Hint","你到家了吗");
-        foreach(var f in new[]{a,b,c})
+        foreach(var f in new[]{a,b,c,d,duplicate})
             Set(f,"Caret",new Rectangle(area.Left+80,edge?area.Bottom-145:area.Top+130,1,18));
         rows.Add($"skin={skin} edge={edge} work={area} dpi={w.DeviceDpi} (median/p95/max in ms)");
         using var counter=new PaintCount(w);
+        // Use "palace edge warm" to time the first key after launch has
+        // settled. The optional prepaint must never display a sample window.
+        var warm=typeof(CandidateWindow).GetMethod("Warm",BindingFlags.NonPublic|BindingFlags.Instance);
+        bool warmed=args.Contains("warm") && warm!=null;
+        if(warmed)
+        {
+            long start=Now();
+            warm.Invoke(w,new object[]{new Frame(o,new[]{"你好","拟好","你","呢","尼"})});
+            if(w.Visible)throw new Exception("prepaint displayed a window");
+            rows.Add($"prepaint={Ms(start):F2}");
+        }
         var total=Now();
         w.Present(a);
         long show=Now();
         w.Update();Application.DoEvents();
-        rows.Add($"cold call={(show-total)*1000.0/Stopwatch.Frequency:F2} total={Ms(total):F2} area={w.Bounds} visible={w.Visible}");
+        rows.Add($"{(warmed?"ready":"cold")} call={(show-total)*1000.0/Stopwatch.Frequency:F2} total={Ms(total):F2} area={w.Bounds} visible={w.Visible}");
         if(!w.Visible)throw new Exception("not visible");
         // Measure where the first clickable candidate actually is, since
         // extending the top of the window does not imply moving its text.
@@ -95,10 +108,15 @@ internal static class Motion
             int p0=counter.Count;
             int priorY=FirstY(),targetMoves=0,targetTravel=0;
             for(int i=0;i<n;i++){
-                if(hide){long t=Now();w.Hide();Application.DoEvents();hides.Add(Ms(t));}
+                if(hide){
+                    long t=Now();w.Hide();
+                    if(w.Visible)throw new Exception("hide delayed");
+                    Application.DoEvents();hides.Add(Ms(t));
+                }
                 long start=Now();
                 w.Present(i%2==0?first:second);calls.Add(Ms(start));
                 w.Update();Application.DoEvents();delivery.Add(Ms(start));
+                if(!w.Visible)throw new Exception("show delayed");
                 var r=w.Bounds;
                 int target=FirstY();
                 if(target!=priorY)targetMoves++;
@@ -112,9 +130,15 @@ internal static class Motion
                 Thread.Sleep(8);
             }
             w.SizeChanged-=OnSize;
+            if(name=="words" && counter.Count-p0<n)throw new Exception("changed text not repainted");
+            if(warmed && name=="same" && counter.Count-p0>=n)
+                throw new Exception("identical frames repainted on every notification");
+            if(warmed && edge && name=="hint" && targetMoves!=0)
+                throw new Exception("hint moved the first click target");
             rows.Add($"{name} n={n} call={Stats(calls)} update={Stats(delivery)} resize={resized} changes={changed} moved={moved} sizeTravel={travel} yTravel={dy} targetMoves={targetMoves} targetTravel={targetTravel} paints={counter.Count-p0}"+(hide?" hide="+Stats(hides):"")+pair);
         }
-        Phase("same",a,a,false,20);
+        Phase("same",a,duplicate,false,20);
+        Phase("words",d,a,false,20);
         Phase("width",b,a,false,40);
         w.Hide();
         w.Present(a);w.Update();Application.DoEvents();

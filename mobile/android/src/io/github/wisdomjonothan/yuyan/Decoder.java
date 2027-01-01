@@ -424,6 +424,39 @@ public final class Decoder {
         }
         return new ArrayList<>(words);
     }
+    // Use only the active, unfiltered chart. A completion must never mutate
+    // its columns or the order used by the space key.
+    String finishChat(String code,String first,Map<String,String> endings) {
+        if(code.length()<7 || !pathCode.equals(code) || !pathSyllable.isEmpty() ||
+                chart.size()!=code.length()+1 || triples==null)return "";
+        double best=4.35;
+        String head="";
+        char last=0;
+        for(int rest=1;rest<=4;rest++){
+            int at=code.length()-rest;
+            List<Word> column=chart.get(at);
+            if(column.isEmpty())continue;
+            Word left=column.get(0);
+            int count=left.text.length();
+            if(left.abbreviated || count<3 || count>13 ||
+                    !left.text.regionMatches(0,first,0,Math.min(2,first.length())))continue;
+            String tails=endings.get(code.substring(at));
+            if(tails==null)continue;
+            char a=left.text.charAt(count-2),b=left.text.charAt(count-1);
+            for(int i=0;i<tails.length();i++){
+                char c=tails.charAt(i);
+                double fit=evidence(a,b,c);
+                if(fit<1.55)continue;
+                double score=fit+.7*pair(c,(char)2)+triple(b,c,(char)2)
+                        +.35*(rest-1)-.15*Math.log1p(i);
+                if(score>best && (rest>1 || score>5.4)){best=score;head=left.text;last=c;}
+            }
+        }
+        if(last==0)return "";
+        String text=head+last;
+        return first.equals(text)?"":text;
+    }
+
     public List<String> tones(String input) {
         // The keyboard passes the digits remaining after any locked syllables.
         ArrayList<String> result=new ArrayList<>();

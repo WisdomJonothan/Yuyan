@@ -52,35 +52,44 @@ internal static class Chat
 
     // Once the spelling is complete, compare the same successful routes
     // as Recall --multi, including edit, prefix and return to original order.
-    private static int Fallback(Engine e,string code,string goal)
+    private static (int Cost,int Changes) Fallback(Engine e,string code,string goal)
     {
         string head=e.Choices.FirstOrDefault()?.Text;
         int rank=e.Choices.FindIndex(c=>c.Text==goal);
-        int best=Miss;
+        int best=Miss,changes=0;
+        // Count replacements only on the selected successful route. With
+        // equal action counts, prefer a route that needs fewer replacements.
+        void Consider(int cost,int replacements=0)
+        {
+            if(cost<best || (cost==best && replacements<changes))
+            {
+                best=cost;changes=replacements;
+            }
+        }
         if(rank>=0 && rank<20)
         {
             for(int i=0;i<rank/Engine.PageSize;i++)e.Handle(Keys.PageDown);
             if(e.Handle(Keys.D1+rank%Engine.PageSize).Text==goal)best=rank/Engine.PageSize+1;
         }
         e.Reset();e.SetCode(code);
-        best=Math.Min(best,Recall.Local(e,head,goal,true));
+        Consider(Recall.Local(e,head,goal,true,out int edits),edits);
         e.Reset();e.SetCode(code);
-        best=Math.Min(best,Recall.Prefix(e,goal));
+        Consider(Recall.Prefix(e,goal));
         if(best>2)
         {
             e.Reset();e.SetCode(code);
-            best=Math.Min(best,Recall.Prefix(e,goal,true));
+            Consider(Recall.Prefix(e,goal,true));
             e.Reset();e.SetCode(code);e.Handle(Keys.PageUp);
             if(best>4 && e.Choices.Count>0 && e.Choices[0].Text!=head)
-                best=Math.Min(best,1+Recall.Local(e,e.Choices[0].Text,goal,true));
+                Consider(1+Recall.Local(e,e.Choices[0].Text,goal,true,out edits),edits);
         }
-        return best;
+        return (best,changes);
     }
 
     private static void Run(Engine e,string path,bool initials,bool typos)
     {
         int n=0,success=0,early=0,tabs=0,shortcuts=0,attempts=0,total=0,letters=0,ordinary=0;
-        int corrected=0,swapped=0;
+        int corrected=0,swapped=0,replacements=0;
         var times=new List<double>();
         foreach(var line in File.ReadLines(path))
         {
@@ -90,7 +99,7 @@ internal static class Chat
             if(code.Length>Engine.MaxCode || code.Any(c=>c!='\'' && (c<'a'||c>'z')))
                 throw new InvalidDataException("Expected lower-case pinyin, got "+code);
             e.Reset();
-            int cost=0,typed=0;
+            int cost=0,typed=0,changes=0;
             string route="";
             void Press(char c)
             {
@@ -158,18 +167,19 @@ internal static class Chat
                 }
                 if(route=="")
                 {
-                    int extra=Fallback(e,code,goal);
-                    if(extra<Miss){cost+=extra;route="fallback";}
+                    var extra=Fallback(e,code,goal);
+                    if(extra.Cost<Miss){cost+=extra.Cost;changes=extra.Changes;route="fallback";}
                     else cost=0;
                 }
             }
             if(cost>0){success++;letters+=typed;total+=cost;ordinary+=code.Length;}
             n++;
-            Console.WriteLine($"chat\t{n}\t{code}\t{goal}\t{cost}\t{typed}\t{route}");
+            replacements+=changes;
+            Console.WriteLine($"chat\t{n}\t{code}\t{goal}\t{cost}\t{typed}\t{route}\t{changes}");
         }
         times.Sort();
         double Percentile(double p)=>times[(int)Math.Ceiling(times.Count*p)-1];
-        Console.WriteLine($"Chat set={Path.GetFileNameWithoutExtension(path)} n={n} ok={success} early={early} tab={tabs} initials={shortcuts}/{attempts} corrected={corrected}/{swapped} fullLetters={ordinary} typed={letters} actions={total} p50={Percentile(.5):F3} p95={Percentile(.95):F3}");
+        Console.WriteLine($"Chat set={Path.GetFileNameWithoutExtension(path)} n={n} ok={success} early={early} tab={tabs} initials={shortcuts}/{attempts} corrected={corrected}/{swapped} fullLetters={ordinary} typed={letters} actions={total} changes={replacements} p50={Percentile(.5):F3} p95={Percentile(.95):F3}");
     }
 
     [STAThread]
